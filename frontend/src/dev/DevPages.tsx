@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { AccountControls } from '@/auth/AccountControls'
 import { getAdminAccessStatus } from '@/auth/api'
 import { useAccount } from '@/auth/useAccount'
-import { DEV_AUTH, DEV_HOME, rememberAuthReturn } from './navigation'
+import { DEV_AUTH, DEV_HOME, DEV_MEDIA, rememberAuthReturn } from './navigation'
 
 export function DevHome() {
   return (
@@ -12,6 +12,7 @@ export function DevHome() {
       <h1>개발 테스트</h1>
       <ul className="dev-links">
         <li><Link to={DEV_AUTH}>인증 테스트</Link></li>
+        <li><Link to={DEV_MEDIA}>영상 전송·미리보기 테스트</Link></li>
       </ul>
     </>
   )

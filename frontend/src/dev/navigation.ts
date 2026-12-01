@@ -2,6 +2,7 @@ import type { MouseEvent } from 'react'
 
 export const DEV_HOME = '/_dev'
 export const DEV_AUTH = '/_dev/auth'
+export const DEV_MEDIA = '/_dev/media'
 
 const authReturnKey = 'bangpick.dev.auth-return'
 
