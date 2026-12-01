@@ -1,19 +1,19 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
-import { AccountControls } from '../auth/AccountControls'
-import { getAdminAccessStatus } from '../auth/api'
-import { useAccount } from '../auth/useAccount'
+import { AccountControls } from '@/auth/AccountControls'
+import { getAdminAccessStatus } from '@/auth/api'
+import { useAccount } from '@/auth/useAccount'
 import { DEV_AUTH, DEV_HOME, rememberAuthReturn } from './navigation'
-import './dev.css'
 
 export function DevHome() {
   return (
-    <main className="dev-page">
+    <>
       <h1>개발 테스트</h1>
       <ul className="dev-links">
-        <li><a href={DEV_AUTH}>인증 테스트</a></li>
+        <li><Link to={DEV_AUTH}>인증 테스트</Link></li>
       </ul>
-    </main>
+    </>
   )
 }
 
@@ -71,9 +71,9 @@ export function DevAuth() {
   const busy = loading || loggingOut
 
   return (
-    <main className="dev-page">
+    <>
       <nav aria-label="개발 페이지">
-        <a href={DEV_HOME}>개발 테스트 목록</a>
+        <Link to={DEV_HOME}>개발 테스트 목록</Link>
       </nav>
       <h1>인증 테스트</h1>
       <section aria-labelledby="member-check">
@@ -98,6 +98,6 @@ export function DevAuth() {
         </div>
       </section>
       <AdminAccessCheck key={member ? `${member.id}:${member.role}` : 'anonymous'} disabled={busy} />
-    </main>
+    </>
   )
 }

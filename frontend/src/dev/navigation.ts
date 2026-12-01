@@ -16,18 +16,17 @@ export function rememberAuthReturn(event: MouseEvent<HTMLAnchorElement>) {
   }
 }
 
-export function currentDevPath() {
+/** 백엔드는 OAuth 결과와 관계없이 홈으로 돌려보내므로, 개발 페이지에서 시작한 로그인이면 인증 테스트로 되돌린다. */
+export function restoreDevAuthReturn() {
   const { pathname, search } = window.location
-  if (pathname !== '/') return pathname.replace(/\/$/, '')
+  if (pathname !== '/') return
 
   try {
-    if (sessionStorage.getItem(authReturnKey) !== '1') return pathname
+    if (sessionStorage.getItem(authReturnKey) !== '1') return
     sessionStorage.removeItem(authReturnKey)
   } catch {
-    return pathname
+    return
   }
 
-  // The backend sends both OAuth outcomes to the home page.
   window.history.replaceState(window.history.state, '', DEV_AUTH + search)
-  return DEV_AUTH
 }
