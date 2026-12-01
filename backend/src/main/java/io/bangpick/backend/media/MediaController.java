@@ -57,7 +57,7 @@ class MediaController {
     }
 
     @GetMapping("/media/jobs/{jobId}")
-    ResponseEntity<MediaJobs.JobView> status(@AuthenticationPrincipal MemberPrincipal principal,
+    ResponseEntity<MediaJobs.JobDetail> status(@AuthenticationPrincipal MemberPrincipal principal,
                                              @RequestHeader(value = "Authorization", required = false) String token,
                                              @PathVariable UUID jobId) {
         return noStore(jobs.status(access.requireOwner(principal, token), jobId));

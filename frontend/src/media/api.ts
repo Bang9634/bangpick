@@ -1,7 +1,16 @@
 import { csrfHeaders } from '../auth/api'
 
 export type Transfer = { url: string; method: 'GET' | 'PUT'; expiresAt: string; sizeBytes: number }
-export type Job = { jobId: string; status: 'UPLOADING' | 'QUEUED' | 'PROCESSING' | 'RESULT_READY' | 'FAILED' }
+export type JobStatus = 'UPLOADING' | 'QUEUED' | 'PROCESSING' | 'RESULT_READY' | 'FAILED'
+export type Job = { jobId: string; status: JobStatus }
+export type JobErrorCode =
+  | 'INPUT_DOWNLOAD_FAILED' | 'PROCESSING_FAILED' | 'INSUFFICIENT_REGISTERED_IMAGES' | 'LEASE_EXPIRED'
+/** GET /api/media/jobs/{jobId} 응답. 다른 응답은 Job 형식만 반환한다. */
+export type JobDetail = Job & {
+  errorCode: JobErrorCode | null
+  attemptCount: number
+  retryAvailableAt: string | null
+}
 type Started = { jobId: string; transfer: Transfer }
 type MediaRequest = { method?: 'GET' | 'POST'; payload?: object; signal?: AbortSignal }
 
@@ -51,7 +60,7 @@ export function confirmVideoUpload(token: string | null, jobId: string, signal?:
   return requestMedia(token, `/${encodeURIComponent(jobId)}/input-complete`, { method: 'POST', signal })
 }
 
-export function getMediaJob(token: string | null, jobId: string, signal?: AbortSignal): Promise<Job> {
+export function getMediaJob(token: string | null, jobId: string, signal?: AbortSignal): Promise<JobDetail> {
   return requestMedia(token, `/${encodeURIComponent(jobId)}`, { signal })
 }
 
