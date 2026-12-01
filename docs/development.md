@@ -4,7 +4,7 @@
 
 | 영역 | 현재 코드에 포함된 기능 |
 | --- | --- |
-| 프론트엔드 | Google 로그인·로그아웃 조작, 영상 전송·작업 조회 함수, Spark·Three.js 기반 PLY 뷰어 |
+| 프론트엔드 | React Router 라우팅과 TanStack Query 기반 요청 계층, Tailwind CSS·shadcn/ui 설정, 개발 서버 전용 MSW API mock, Google 로그인·로그아웃 조작, 영상 전송·작업 조회 함수와 상태 조회 훅, Spark·Three.js 기반 PLY 뷰어. 서비스 화면은 임시 홈뿐임 |
 | 백엔드 | 회원 세션·관리자 접근 제어, 회원별 영상·PLY 접근, 작업 상태와 결과 키 관리, 대기 작업 선택·점유, 만료 작업 수동 복구 API, COLMAP 등록 기준 미달 실패 보고 검증 |
 | GPU Worker | 대기 작업의 단건·반복 처리, 지정 작업 수동 전송, 로컬 처리 명령 감시·자동 heartbeat, 프레임 추출·COLMAP·3DGS 학습을 잇는 `build-3d-scene` 처리 명령 |
 | 로컬 인프라 | 웹·백엔드·MySQL Compose, Worker 별도 Compose와 GPU 할당 설정 |
