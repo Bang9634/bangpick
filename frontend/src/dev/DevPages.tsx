@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from '@/components/ui/button'
 import { AccountControls } from '../auth/AccountControls'
 import { getAdminAccessStatus } from '../auth/api'
 import { useAccount } from '../auth/useAccount'
@@ -52,7 +53,7 @@ function AdminAccessCheck({ disabled }: { disabled: boolean }) {
       <h2 id="admin-check">관리자 접근</h2>
       <code>GET /api/admin/access</code>
       <div className="dev-actions">
-        <button type="button" onClick={checkAccess} disabled={disabled || checking}>접근 확인</button>
+        <Button variant="outline" onClick={checkAccess} disabled={disabled || checking}>접근 확인</Button>
       </div>
       <p role="status">
         {checking && '확인 중…'}
@@ -93,7 +94,7 @@ export function DevAuth() {
         )}
         <div className="dev-actions">
           <AccountControls session={session} onLogin={rememberAuthReturn} showMemberName={false} />
-          <button type="button" onClick={refresh} disabled={busy}>회원 정보 다시 조회</button>
+          <Button variant="outline" onClick={refresh} disabled={busy}>회원 정보 다시 조회</Button>
         </div>
       </section>
       <AdminAccessCheck key={member ? `${member.id}:${member.role}` : 'anonymous'} disabled={busy} />
