@@ -1,4 +1,4 @@
-import { csrfHeaders } from '../auth/api'
+import { apiJson, type ApiRequest } from '@/lib/api/client'
 
 export type Transfer = { url: string; method: 'GET' | 'PUT'; expiresAt: string; sizeBytes: number }
 export type JobStatus = 'UPLOADING' | 'QUEUED' | 'PROCESSING' | 'RESULT_READY' | 'FAILED'
@@ -12,30 +12,23 @@ export type JobDetail = Job & {
   retryAvailableAt: string | null
 }
 type Started = { jobId: string; transfer: Transfer }
-type MediaRequest = { method?: 'GET' | 'POST'; payload?: object; signal?: AbortSignal }
+type MediaRequest = Pick<ApiRequest, 'method' | 'payload' | 'signal'>
 
-async function requestMedia<T>(token: string | null, path: string,
-  { method = 'GET', payload, signal }: MediaRequest = {}): Promise<T> {
-  const headers: Record<string, string> = token !== null
-    ? { Authorization: `Bearer ${token.trim()}` }
-    : method === 'POST' ? await csrfHeaders(signal) : {}
-  if (payload) headers['Content-Type'] = 'application/json'
-  const response = await fetch(`/api/media/jobs${path}`, {
-    method,
-    body: payload ? JSON.stringify(payload) : undefined,
-    headers, signal, cache: 'no-store', redirect: 'error',
+// token이 null이면 회원 세션을, 문자열이면 로컬 개발 토큰을 사용한다.
+function requestMedia<T>(token: string | null, path: string, request: MediaRequest = {}): Promise<T> {
+  const isPost = request.method === 'POST'
+  return apiJson<T>(`/media/jobs${path}`, {
+    ...request,
+    headers: token !== null ? { Authorization: `Bearer ${token.trim()}` } : {},
+    csrf: token === null && isPost,
+  }, {
+    400: '입력 형식 또는 파일 크기를 확인하세요.',
+    401: token === null ? '다시 로그인하세요.' : '개발 접근 토큰을 확인하세요.',
+    404: '작업을 찾을 수 없거나 백엔드의 파일 전송 기능이 꺼져 있습니다.',
+    409: '작업 상태나 업로드된 파일을 확인하세요. 업로드가 만료됐다면 다시 시작하세요.',
+    502: '스토리지 요청에 실패했습니다. 백엔드의 OCI 설정과 권한을 확인하세요.',
+    fallback: '백엔드 요청에 실패했습니다.',
   })
-  if (!response.ok) {
-    const messages: Record<number, string> = {
-      400: '입력 형식 또는 파일 크기를 확인하세요.',
-      401: token === null ? '다시 로그인하세요.' : '개발 접근 토큰을 확인하세요.',
-      404: '작업을 찾을 수 없거나 백엔드의 파일 전송 기능이 꺼져 있습니다.',
-      409: '작업 상태나 업로드된 파일을 확인하세요. 업로드가 만료됐다면 다시 시작하세요.',
-      502: '스토리지 요청에 실패했습니다. 백엔드의 OCI 설정과 권한을 확인하세요.',
-    }
-    throw new Error(messages[response.status] ?? '백엔드 요청에 실패했습니다.')
-  }
-  return response.json() as Promise<T>
 }
 
 function videoContentType(file: File): string {
