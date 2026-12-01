@@ -41,6 +41,7 @@ service-account*.json
 # Local AI context (shared AGENTS.md files are versioned)
 /.ai-context/
 CLAUDE.local.md
+/.claude/worktrees/
 
 # JavaScript / TypeScript
 node_modules/
