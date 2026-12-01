@@ -5,8 +5,8 @@
 | 영역 | 현재 코드에 포함된 기능 |
 | --- | --- |
 | 프론트엔드 | Google 로그인·로그아웃 조작, 영상 전송·작업 조회 함수, Spark·Three.js 기반 PLY 뷰어 |
-| 백엔드 | 회원 세션·관리자 접근 제어, 회원별 영상·PLY 접근, 작업 상태와 결과 키 관리, 대기 작업 선택·점유, 만료 작업 수동 복구 API |
-| GPU Worker | 대기 작업의 단건·반복 처리, 지정 작업 수동 전송, 로컬 처리 명령 감시·자동 heartbeat |
+| 백엔드 | 회원 세션·관리자 접근 제어, 회원별 영상·PLY 접근, 작업 상태와 결과 키 관리, 대기 작업 선택·점유, 만료 작업 수동 복구 API, COLMAP 등록 기준 미달 실패 보고 검증 |
+| GPU Worker | 대기 작업의 단건·반복 처리, 지정 작업 수동 전송, 로컬 처리 명령 감시·자동 heartbeat, 프레임 추출·COLMAP·3DGS 학습을 잇는 `build-3d-scene` 처리 명령 |
 | 로컬 인프라 | 웹·백엔드·MySQL Compose, Worker 별도 Compose와 GPU 할당 설정 |
 
 Google 로그인과 OCI 전송은 각각 설정을 켜서 사용합니다. 환경변수와 관리자 지정은 [백엔드 실행 안내](../backend/README.md#google-로그인-개발-환경), API 형식은 [서비스 간 계약](../contracts/README.md)에 있습니다.
@@ -20,7 +20,7 @@ Google 로그인과 OCI 전송은 각각 설정을 켜서 사용합니다. 환�
 | Worker | Python 3.11 이상 | [Worker 전송 명령](../gpu-worker/README.md) |
 | 컨테이너 | Docker·Compose v2.30 이상, MySQL 8.4 | [Docker와 GPU 설정](../infra/README.md) |
 
-컨테이너로만 실행할 때 호스트에 Node.js·Java·Python을 모두 설치할 필요는 없습니다. Worker 전송 테스트에는 GPU가 필요하지 않습니다. 실제 학습 환경은 [재구성 실험](experiments/0001-room-reconstruction.md)에 기록합니다.
+컨테이너로만 실행할 때 호스트에 Node.js·Java·Python을 모두 설치할 필요는 없습니다. Worker 전송 테스트에는 GPU가 필요하지 않습니다. `build-3d-scene` 실행에는 FFmpeg·COLMAP·Nerfstudio와 CUDA GPU가 필요하며 현재 Worker 이미지에는 포함되지 않습니다. 실제 학습 환경은 [실험 기록](experiments/README.md)에 남깁니다.
 
 ## 영상·PLY 전송 검증
 
@@ -63,3 +63,5 @@ Google 로그인과 OCI 전송은 각각 설정을 켜서 사용합니다. 환�
 2026-11-20 Google 로그인과 대기열 로컬 병합 검증: 회원 마이그레이션 V2 다음에 큐 V3~V5를 적용하고, 회원 세션·CSRF 설정과 Worker·복구 API 경로를 함께 확인했습니다. H2에서 기존 V2 작업 행의 승격을 포함한 백엔드 테스트 7개, 실제 Python Worker 전송 흐름 1개, 별도 MySQL 8.4의 동시 점유·수동 복구 테스트 4개가 통과했습니다. 전체 백엔드 `verify`는 선택 테스트 5개를 제외하고 통과했고, 프론트 lint·빌드와 Compose 설정 검사도 통과했습니다. 기존 공유 DB에 이 브랜치의 옛 큐 V2~V4가 적용됐는지는 확인하지 않았습니다.
 
 2026-11-20 수동 작업 재점유 검증: `download <job-id> --new-lease`가 이전 점유 파일이 있어도 `leaseId: null`로 새 점유를 요청하고, 성공하면 새 ID를 저장하도록 했습니다. 일반 `download`의 이전 ID 요청과 새 점유 요청이 거부된 경우에는 기존 파일을 유지합니다. Python 단위 테스트 44개와 CLI 도움말을 확인했습니다. 백엔드의 기존 테스트는 재대기 작업에 이전 ID가 도착하면 `409`를 반환하고, 새 점유 요청에서 시도 횟수가 증가함을 확인합니다. 실제 GPU 처리와 운영 DB는 이 검증에 포함되지 않았습니다.
+
+2026-11-22 재구성 처리 명령 연결: Worker에 FFmpeg 프레임 추출·COLMAP 카메라 추정·Nerfstudio 학습을 잇는 `build-3d-scene`을 추가하고 `process-next`의 처리 명령으로 연결했습니다. 등록 이미지가 기준(100장·20%)에 미달하면 `failure.json`을 남기고 `processing-failed`에 등록 정보를 담아 `retryable: false`로 보고하며, 백엔드는 이 형식을 검증하고 재시도 허용 값을 거부합니다. 팀원이 직접 실행한 결과, 대표 영상의 순차 매칭은 495장 중 2장만 등록돼 학습 전 `FAILED`로 보고됐고([실험 0003](experiments/0003-worker-queue-local-video.md)), 같은 JPG의 전수 매칭 모델(283장 등록)로는 학습 함수가 PLY를 생성해 뷰어에 표시됐습니다([실험 0004](experiments/0004-exhaustive-3dgs-viewer.md)). 현재 `claim-next` 응답에 매칭 방식이 없어 큐 처리는 항상 순차 매칭을 사용합니다. 0004는 큐를 거치지 않고 학습 함수를 직접 호출했으므로, 한 작업에서 점유부터 PLY 업로드·완료 보고까지 이어진 실행과 OCI·Linux GPU 컨테이너 실행은 아직 검증되지 않았습니다. 2026-12-01 Worker 단위 테스트 46개 중 45개 통과, GPU 재구성 테스트 1개는 환경변수가 없어 건너뛰었습니다.
