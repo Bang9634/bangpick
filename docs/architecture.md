@@ -24,7 +24,7 @@ Worker가 원본 다운로드 또는 로컬 처리 명령의 실패를 명시적
 
 이 복구 정책을 선택한 이유와 재검토 조건은 [만료 작업 수동 복구 결정](decisions/0006-expired-job-recovery.md)에 있습니다.
 
-활성 점유자는 `heartbeat`로 만료 시각을 갱신할 수 있습니다. 백엔드는 점유 ID·상태·만료 시각을 확인한 뒤 DB 행만 변경합니다. Worker의 단발 `heartbeat` 명령 외에 `run-process`와 `process-next`는 로컬 처리 명령 실행 중 60초마다 갱신합니다. `process-next`는 점유 ID별 결과 경로에서 PLY를 읽어 업로드하고 완료를 보고합니다. 처리 명령은 아직 전처리·학습 파이프라인에 연결되지 않았습니다.
+활성 점유자는 `heartbeat`로 만료 시각을 갱신할 수 있습니다. 백엔드는 점유 ID·상태·만료 시각을 확인한 뒤 DB 행만 변경합니다. Worker의 단발 `heartbeat` 명령 외에 `run-process`와 `process-next`는 로컬 처리 명령 실행 중 60초마다 갱신합니다. `process-next`는 점유 ID별 결과 경로에서 PLY를 읽어 업로드하고 완료를 보고합니다. 재구성 처리 명령 `build-3d-scene`은 별도 프로세스로 실행돼 프레임 추출·COLMAP·3DGS 학습을 수행하고, Worker와는 환경 변수·종료 코드·`failure.json`으로만 연결됩니다. 큐를 거쳐 업로드·완료 보고까지 이어진 실행 결과는 [개발 안내](development.md)에서 관리합니다.
 
 ## 업로드부터 투어 공개까지
 
