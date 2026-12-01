@@ -47,6 +47,22 @@ class MediaQueueMigrationTests {
                 .isEqualTo(456L);
     }
 
+    @Test
+    void existingRowsGetUnknownTimestampsWithoutInventingATime() {
+        String url = "jdbc:h2:mem:queue_" + UUID.randomUUID().toString().replace("-", "")
+                + ";MODE=MySQL;DB_CLOSE_DELAY=-1";
+        Flyway.configure().dataSource(url, "sa", "").target("5").load().migrate();
+        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        String id = insert(jdbc);
+
+        Flyway.configure().dataSource(url, "sa", "").load().migrate();
+
+        assertThat(jdbc.queryForObject("SELECT created_at FROM media_jobs WHERE id = ?", Long.class, id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM media_jobs WHERE id = ?", Long.class, id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT status FROM media_jobs WHERE id = ?", String.class, id))
+                .isEqualTo("QUEUED");
+    }
+
     private static String insert(JdbcTemplate jdbc) {
         String id = UUID.randomUUID().toString();
         jdbc.update("""
