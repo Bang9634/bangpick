@@ -83,6 +83,11 @@ export function DevMedia() {
           {job.error && messageOf(job.error)}
         </p>
         <div className="dev-actions">
+          {job.error && (
+            <Button variant="outline" onClick={() => void job.refetch()} disabled={job.isFetching}>
+              다시 조회
+            </Button>
+          )}
           <Button variant="outline" onClick={loadPreview}
             disabled={status?.status !== 'RESULT_READY' || busy !== ''}>미리보기</Button>
         </div>
