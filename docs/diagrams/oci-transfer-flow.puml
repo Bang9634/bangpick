@@ -1,0 +1,69 @@
+@startuml oci-transfer-flow
+' 브라우저·백엔드·OCI·Worker 사이의 API 요청(회색)과 실제 파일 이동(초록) 순서.
+' 메시지는 위에서 아래로 시간 순서이며 좌표를 지정하지 않는다.
+
+skinparam defaultFontSize 13
+skinparam shadowing false
+hide footbox
+skinparam LegendBorderColor #e2e8f0
+skinparam LegendBackgroundColor white
+skinparam backgroundColor white
+skinparam roundCorner 10
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+skinparam ArrowColor #64748b
+skinparam ArrowThickness 1.3
+skinparam SequenceLifeLineBorderColor #cbd5e1
+skinparam SequenceGroupBorderColor #e2e8f0
+skinparam SequenceDividerBackgroundColor #f8fafc
+skinparam SequenceDividerBorderColor #e2e8f0
+skinparam ParticipantFontSize 15
+skinparam NoteBackgroundColor #f8fafc
+skinparam NoteBorderColor #e2e8f0
+skinparam NoteFontColor #475569
+skinparam NoteFontSize 12
+
+title
+  <size:25>bangpick | OCI 영상·PLY 전송</size>
+  <size:14><color:#475569>개발 전송 흐름 · 2026-11-16</color></size>
+end title
+
+participant "사용자 브라우저" as Browser #eff6ff
+participant "Java 백엔드" as API #f0fdfa
+participant "OCI Object Storage" as OCI #fff7ed
+participant "Python Worker" as Worker #faf5ff
+
+== 01  원본 영상 업로드 ==
+note over API : MySQL · UPLOADING → QUEUED
+Browser -> API : 작업 생성 요청 · 파일 형식과 크기
+API -> OCI : 원본 쓰기 URL 발급 요청
+API --> Browser : 작업 ID와 쓰기 URL 반환
+Browser -[#047857,bold]> OCI : <color:#047857>**PUT  원본 영상**</color>
+Browser -> API : 영상 업로드 완료 통보
+API -> OCI : 쓰기 URL 회수 · 객체 크기 확인
+
+== 02  Worker의 입력·결과 전송 ==
+note over API : MySQL · PROCESSING → RESULT_READY
+Worker -> API : 작업 ID 지정 점유 요청
+API -> OCI : 원본 읽기 URL 발급 요청
+API --> Worker : 점유 ID와 읽기 URL 반환
+OCI -[#047857,bold]> Worker : <color:#047857>**GET  원본 영상**</color>
+Worker -> API : 준비된 로컬 PLY의 쓰기 URL 요청
+API -> OCI : 결과 쓰기 URL 발급 요청
+API --> Worker : 결과 쓰기 URL 반환
+Worker -[#047857,bold]> OCI : <color:#047857>**PUT  결과 PLY**</color>
+Worker -> API : PLY 업로드 완료 보고
+API -> OCI : 쓰기 URL 회수 · 객체 크기 확인
+
+== 03  브라우저 PLY 미리보기 ==
+note over API : MySQL · 작업 소유자와 결과 키 조회
+Browser -> API : 작업 ID로 미리보기 요청
+API -> OCI : 결과 읽기 URL 발급 요청
+API --> Browser : 결과 읽기 URL 반환
+OCI -[#047857,bold]> Browser : <color:#047857>**GET  결과 PLY → 브라우저에서 렌더링**</color>
+
+legend left
+  <color:#64748b>회색 화살표</color> · API 요청 또는 응답      <color:#047857>초록 화살표</color> · 실제 파일 이동 방향
+  GET 화살표는 응답 본문의 방향입니다. 미리보기에는 Worker가 참여하지 않습니다.
+endlegend
+@enduml

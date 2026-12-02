@@ -1,0 +1,48 @@
+@startuml storage-boundary
+' 백엔드 media 패키지의 스토리지 의존성 경계(클래스 다이어그램).
+' 작업 로직은 MediaStorage 인터페이스에만 의존하고, OCI SDK와 예외 변환은 어댑터에 둔다.
+
+allowmixing
+skinparam defaultFontSize 13
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam roundCorner 12
+skinparam ArrowColor #64748b
+skinparam ArrowFontSize 11
+skinparam ArrowFontColor #475569
+skinparam ClassBorderColor #cbd5e1
+skinparam ClassBackgroundColor #f8fafc
+skinparam ClassAttributeIconSize 0
+skinparam NoteBackgroundColor white
+skinparam NoteBorderColor white
+skinparam NoteFontColor #475569
+skinparam NoteFontSize 12
+skinparam nodesep 70
+skinparam ranksep 60
+hide empty members
+hide circle
+
+title
+  <size:23>bangpick | 스토리지 의존성 경계</size>
+  <size:14><color:#475569>백엔드 코드 구조 · 2026-11-16</color></size>
+end title
+
+class MediaJobs #back:f0fdfa;line:2dd4bf {
+  작업 상태 · 전송 허가 요청
+}
+interface MediaStorage #back:eff6ff;line:60a5fa {
+  권한 발급·회수 / 객체 크기 확인
+}
+class OciMediaStorage #back:fff7ed;line:fb923c {
+  OCI SDK · 예외 변환
+}
+cloud "OCI Object Storage\n비공개 버킷 · 객체별 임시 URL" as bucket #fff7ed
+
+MediaJobs --> MediaStorage : 의존 / 호출
+MediaStorage <|.. OciMediaStorage : 구현
+OciMediaStorage --> bucket : 공급자 API 호출
+
+note bottom of bucket
+  공급자 교체 시 작업 로직은 동일한 인터페이스를 사용
+end note
+@enduml

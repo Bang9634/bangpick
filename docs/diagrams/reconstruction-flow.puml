@@ -1,0 +1,74 @@
+@startuml reconstruction-flow
+' 매물 등록부터 3D 결과 검수와 공개까지의 목표 설계 흐름(활동 다이어그램).
+' 실패·반려 경로에서는 미완성·미검수 결과를 공개하지 않는다.
+
+skinparam defaultFontSize 13
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam ArrowColor #64748b
+skinparam ArrowFontSize 11
+skinparam ArrowFontColor #475569
+skinparam ActivityBorderColor #cbd5e1
+skinparam ActivityBackgroundColor #f8fafc
+skinparam ActivityDiamondBorderColor #cbd5e1
+skinparam ActivityDiamondBackgroundColor white
+skinparam ActivityDiamondFontColor #475569
+skinparam ActivityStartColor #64748b
+skinparam ActivityEndColor #64748b
+
+title
+  <size:23>bangpick | 업로드부터 투어 공개까지</size>
+  <size:14><color:#475569>목표 설계 · 2026-11-12</color></size>
+end title
+
+start
+:**01  등록자 → 백엔드**
+매물 등록 · 업로드 허가 요청; <<#eff6ff>>
+-> 권한 확인 · 접근 수단 발급;
+:**02  브라우저 → 스토리지**
+제한된 권한으로 원본 직접 업로드;
+-> 완료 통보 후 실제 객체 확인;
+:**03  백엔드**
+업로드 완료 확인 · 객체 검증
+확인된 입력으로 작업 등록; <<#f0fdfa>>
+-> 대기 작업을 Worker가 가져감;
+:**04  GPU Worker**
+작업 점유 · 입력 다운로드
+전처리 → 학습 → 후처리; <<#faf5ff>>
+if (처리 결과) then (성공)
+  :**05  Worker**
+  스토리지에 결과 묶음 업로드
+  백엔드에 완료 보고;
+  -> 결과 파일 확인;
+  :**06  검수**
+  모델·시작 카메라·이동 제한 확인; <<#fff7ed>>
+  if (검수 결과) then (승인 · 공개)
+    ' 원본 보관은 공개 흐름과 동기화하지 않는 곁가지다(split: 동기화 막대 없음).
+    split
+      :**07  백엔드**
+      승인된 결과 버전을 투어에 연결; <<#f0fdfa>>
+      -> 모델·이동 제한 데이터를 함께 로드;
+      :**08  방문자 브라우저**
+      공개 결과 조회 · 3D 탐색
+      허용된 영역 안에서 이동; <<#eff6ff>>
+    split again
+      -[dashed]-> 승인 시각 기준;
+      :**일반 매물 원본 보관**
+      검수 승인 시각부터 7일 후 삭제
+      최종 투어 파일은 유지; <<#fff7ed>>
+      detach
+    end split
+    stop
+  else (반려)
+    :**검수 반려**
+    원인 확인 후 수정·재처리
+    미검수 결과는 공개하지 않음; <<#fff1f2>>
+    end
+  endif
+else (실패)
+  :**처리 실패**
+  오류 기록 · 재시도 가능 여부 판단
+  미완성 결과는 공개하지 않음; <<#fff1f2>>
+  end
+endif
+@enduml
