@@ -23,8 +23,10 @@ export function useMediaJob(jobId: string | null, token: string | null = null) {
     enabled: jobId !== null,
     refetchInterval: query => {
       const { data, error } = query.state
+      // 이전 응답(data)이 남아 있어도 4xx(세션 만료·작업 없음 등)가 나면 멈춘다.
+      if (error && isPermanentFailure(error)) return false
       if (data) return pollingStatuses.has(data.status) ? pollingIntervalMs : false
-      return error && !isPermanentFailure(error) ? pollingIntervalMs : false
+      return error ? pollingIntervalMs : false
     },
   })
 }
