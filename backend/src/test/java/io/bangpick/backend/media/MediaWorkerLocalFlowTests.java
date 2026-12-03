@@ -75,13 +75,13 @@ class MediaWorkerLocalFlowTests {
         HttpClient client = HttpClient.newBuilder().sslContext(storage.trustContext).build();
         JsonNode created = body(send(client, "POST", "/media/jobs", OWNER,
                 "{\"contentType\":\"video/mp4\",\"sizeBytes\":" + INPUT.length + "}"), 200);
-        String jobId = created.path("jobId").asText();
-        String inputUrl = created.path("transfer").path("url").asText();
+        String jobId = created.path("jobId").asString();
+        String inputUrl = created.path("transfer").path("url").asString();
         assertThat(client.send(HttpRequest.newBuilder(URI.create(inputUrl))
                 .PUT(HttpRequest.BodyPublishers.ofByteArray(INPUT)).build(), HttpResponse.BodyHandlers.discarding())
                 .statusCode()).isEqualTo(200);
         assertThat(body(send(client, "POST", "/media/jobs/" + jobId + "/input-complete", OWNER, null), 200)
-                .path("status").asText()).isEqualTo("QUEUED");
+                .path("status").asString()).isEqualTo("QUEUED");
 
         Path python = Path.of(System.getenv("BANGPICK_WORKER_E2E_PYTHON"));
         Path source = Path.of("..", "gpu-worker", "src").toAbsolutePath().normalize();
@@ -108,9 +108,9 @@ class MediaWorkerLocalFlowTests {
         assertThat(workerOutput).contains("Claimed job " + jobId, "Result recorded for job " + jobId);
 
         assertThat(body(send(client, "GET", "/media/jobs/" + jobId, OWNER, null), 200)
-                .path("status").asText()).isEqualTo("RESULT_READY");
+                .path("status").asString()).isEqualTo("RESULT_READY");
         String previewUrl = body(send(client, "POST", "/media/jobs/" + jobId + "/preview", OWNER, null), 200)
-                .path("url").asText();
+                .path("url").asString();
         HttpResponse<byte[]> preview = client.send(HttpRequest.newBuilder(URI.create(previewUrl)).GET().build(),
                 HttpResponse.BodyHandlers.ofByteArray());
         assertThat(preview.statusCode()).isEqualTo(200);
