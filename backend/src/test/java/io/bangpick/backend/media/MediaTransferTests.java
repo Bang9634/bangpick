@@ -421,7 +421,10 @@ class MediaTransferTests {
         send(400, workerPath + "/input-failed", WORKER, Map.of("leaseId", lease));
         assertThat(body(send(200, workerPath + "/input-failed", WORKER,
                 Map.of("leaseId", lease, "retryable", false))).path("status").asText()).isEqualTo("FAILED");
-        assertThat(body(send(200, "/media/jobs/" + id, OWNER, null)).path("status").asText()).isEqualTo("FAILED");
+        var failed = body(send(200, "/media/jobs/" + id, OWNER, null));
+        assertThat(failed.path("status").asText()).isEqualTo("FAILED");
+        assertThat(failed.path("errorCode").asString()).isEqualTo("INPUT_DOWNLOAD_FAILED");
+        assertThat(failed.path("retryAvailableAt").isNull()).isTrue();
         assertThat(jdbc.queryForObject("SELECT attempt_count FROM media_jobs WHERE id = ?", Integer.class, id))
                 .isEqualTo(1);
         send(409, workerPath + "/result-upload", WORKER,
@@ -449,6 +452,8 @@ class MediaTransferTests {
         assertThat(jdbc.queryForObject("SELECT status FROM media_jobs WHERE id = ?", String.class, id))
                 .isEqualTo("FAILED");
         assertThat(jdbc.queryForObject("SELECT last_error_code FROM media_jobs WHERE id = ?", String.class, id))
+                .isEqualTo("INSUFFICIENT_REGISTERED_IMAGES");
+        assertThat(body(send(200, "/media/jobs/" + id, OWNER, null)).path("errorCode").asString())
                 .isEqualTo("INSUFFICIENT_REGISTERED_IMAGES");
     }
 
@@ -486,6 +491,50 @@ class MediaTransferTests {
                 .isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT available_at FROM media_jobs WHERE id = ?", Long.class, id)).isNull();
         assertThat(body(send(200, "/media/jobs/" + id, OWNER, null)).path("status").asText()).isEqualTo("FAILED");
+    }
+
+    @Test
+    void ownerStatusExplainsFailureOnlyWhileItApplies() throws Exception {
+        String id = queueVideo();
+        String ownerPath = "/media/jobs/" + id;
+        String workerPath = "/internal" + ownerPath;
+        var queued = body(send(200, ownerPath, OWNER, null));
+        assertThat(queued.path("status").asString()).isEqualTo("QUEUED");
+        assertThat(queued.path("errorCode").isNull()).isTrue();
+        assertThat(queued.path("attemptCount").asInt()).isZero();
+        assertThat(queued.path("retryAvailableAt").isNull()).isTrue();
+
+        String firstLease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
+        long beforeFailure = Instant.now().getEpochSecond();
+        send(200, workerPath + "/processing-failed", WORKER, Map.of("leaseId", firstLease, "retryable", true));
+        var waiting = body(send(200, ownerPath, OWNER, null));
+        assertThat(waiting.path("status").asString()).isEqualTo("QUEUED");
+        assertThat(waiting.path("errorCode").asString()).isEqualTo("PROCESSING_FAILED");
+        assertThat(waiting.path("attemptCount").asInt()).isEqualTo(1);
+        assertThat(Instant.parse(waiting.path("retryAvailableAt").asString()).getEpochSecond())
+                .isBetween(beforeFailure + 30, beforeFailure + 32);
+        assertThat(waiting.has("leaseId")).isFalse();
+
+        // 새 점유가 시작되면 이전 시도의 실패 코드는 현재 상태를 설명하지 않는다.
+        jdbc.update("UPDATE media_jobs SET available_at = 0 WHERE id = ?", id);
+        String secondLease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
+        var retrying = body(send(200, ownerPath, OWNER, null));
+        assertThat(retrying.path("status").asString()).isEqualTo("PROCESSING");
+        assertThat(retrying.path("errorCode").isNull()).isTrue();
+        assertThat(retrying.path("attemptCount").asInt()).isEqualTo(2);
+        assertThat(retrying.path("retryAvailableAt").isNull()).isTrue();
+
+        String resultUrl = url(body(send(200, workerPath + "/result-upload", WORKER,
+                Map.of("leaseId", secondLease, "sizeBytes", 80))));
+        storage.put(resultUrl, 80);
+        send(200, workerPath + "/result-complete", WORKER, Map.of("leaseId", secondLease));
+        var ready = body(send(200, ownerPath, OWNER, null));
+        assertThat(ready.path("status").asString()).isEqualTo("RESULT_READY");
+        assertThat(ready.path("errorCode").isNull()).isTrue();
+
+        // Worker 응답은 기존 형식을 유지한다.
+        var workerView = body(send(200, workerPath + "/result-complete", WORKER, Map.of("leaseId", secondLease)));
+        assertThat(workerView.has("errorCode")).isFalse();
     }
 
     @Test
