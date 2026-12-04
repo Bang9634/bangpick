@@ -6,6 +6,7 @@
 | [0002 — COLMAP 순차·전수 매칭 비교](0002-colmap-registration-criteria.md) | 직접 실행 | 동일한 JPG 495장에서 등록률·처리 시간·연속 미등록 구간 비교 |
 | [0003 — 대표 영상의 Worker 큐 실행](0003-worker-queue-local-video.md) | 직접 실행 | 순차 매칭에서 495장 중 2장 등록, 학습 전 중단과 실패 보고 확인 |
 | [0004 — 전수 매칭 모델로 3DGS 학습 및 실내 뷰어 확인](0004-exhaustive-3dgs-viewer.md) | 직접 실행 | 등록 283장으로 20,000스텝 학습, PLY 생성 및 두 시점의 시각 품질 확인 |
+| [0005 — Runpod 독립 재구성 환경](0005-runpod-standalone-reconstruction.md) | 로컬 GPU 직접 실행 | Runpod 기준 이미지에서 COLMAP CUDA와 gsplat 점검 통과. Pod 실행 대기 |
 
 새 실험은 [템플릿](template.md)을 복사해 고유 번호와 이름을 붙입니다. 결과가 실패해도 입력·환경·명령·로그가 남으면 유효한 기록입니다.
 
