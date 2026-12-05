@@ -116,7 +116,12 @@ def supervise_in_slot(job_id: str, lease: str, work_dir: Path, command: list[str
         environment["BANGPICK_INPUT_VIDEO"] = str(input_video.resolve())
         environment["BANGPICK_OUTPUT_PLY"] = str(output_ply.resolve())
     try:
-        process = subprocess.Popen(command, cwd=job_dir, env=environment)
+        process_options = {}
+        if os.name == "nt":
+            process_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            process_options["start_new_session"] = True
+        process = subprocess.Popen(command, cwd=job_dir, env=environment, **process_options)
     except OSError:
         raise ProcessStartError("Could not start the processing command") from None
     try:
