@@ -283,16 +283,16 @@ with local_processing_slot(Path(sys.argv[1])):
         self.assertEqual([action for action, _ in backend.actions],
                          ["claim", "heartbeat", "processing-failed"])
 
-    def test_nonzero_processor_exit_reports_retryable_failure(self):
+    def test_nonzero_processor_exit_reports_terminal_failure(self):
         backend = Backend()
         with TemporaryDirectory() as temporary:
             with self.assertRaisesRegex(ReportedJobFailure, "exited with code 7") as caught:
                 run(process_args(Path(temporary),
-                                 [sys.executable, "-c", "import sys; sys.exit(7)"], retryable=True), backend)
-        self.assertEqual(caught.exception.status, "QUEUED")
+                                 [sys.executable, "-c", "import sys; sys.exit(7)"]), backend)
+        self.assertEqual(caught.exception.status, "FAILED")
         self.assertEqual([action for action, _ in backend.actions],
                          ["claim", "heartbeat", "processing-failed"])
-        self.assertEqual(backend.actions[-1][1], {"leaseId": backend.lease, "retryable": True})
+        self.assertEqual(backend.actions[-1][1], {"leaseId": backend.lease, "retryable": False})
 
     def test_processor_start_failure_is_reported(self):
         backend = Backend()

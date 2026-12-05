@@ -53,17 +53,18 @@ def report_input_failure(transfers: Transfers, job_id: str, lease: str, retryabl
     return report_failure(transfers, job_id, lease, "input-failed", retryable)
 
 
-def report_failure(transfers: Transfers, job_id: str, lease: str, action: str, retryable: bool, *, failure: InsufficientRegisteredImagesError | None = None) -> str:
+def report_failure(transfers: Transfers, job_id: str, lease: str, action: str, retryable: bool, *, failure: dict[str, str | int] | None = None,) -> str:
     payload = {"leaseId": lease, "retryable": retryable}
 
     if failure is not None:
-        payload.update({
-            "code": "INSUFFICIENT_REGISTERED_IMAGES",
-            "matching": failure.matching,
-            "registeredImages": failure.registered_images,
-            "totalImages": failure.total_images
-        })
-
+        for key in (
+            "code",
+            "matching",
+            "registeredImages",
+            "totalImages",
+        ):
+            if key in failure:
+                payload[key] = failure[key]
     try:
         result = transfers.command(job_id, action, payload)
     except TransferError:
@@ -172,8 +173,9 @@ def build_3d_scene(input_video: Path, output_ply: Path, *, matching: str = "sequ
     generated_ply = train_3dgs(images_dir, model_dir, training_dir)
     return generated_ply.rename(output_ply)
 
-def read_registration_failure(path: Path) -> InsufficientRegisteredImagesError | None:
-    """이번 시도의 실패 파일에서 COLMAP 등록기준 미달 정보를 읽는다"""
+
+def read_processing_failure(path: Path) -> dict[str, str | int] | None:
+    """실패 파일을 검사하고 보고에 필요한 값만 반환."""
     try:
         failure = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -181,8 +183,14 @@ def read_registration_failure(path: Path) -> InsufficientRegisteredImagesError |
 
     if not isinstance(failure, dict):
         return None
-    if failure.get("code") != "INSUFFICIENT_REGISTERED_IMAGES":
+
+    code = failure.get("code")
+
+    if not isinstance(code, str) or not code or len(code) > 64:
         return None
+
+    if code != "INSUFFICIENT_REGISTERED_IMAGES":
+        return {"code": code}
 
     matching = failure.get("matching")
     registered = failure.get("registeredImages")
@@ -195,11 +203,12 @@ def read_registration_failure(path: Path) -> InsufficientRegisteredImagesError |
     if total <= 0 or not 0 <= registered <= total:
         return None
 
-    return InsufficientRegisteredImagesError(
-        registered_images=registered,
-        total_images=total,
-        matching=matching,
-    )
+    return {
+        "code": code,
+        "matching": matching,
+        "registeredImages": registered,
+        "totalImages": total,
+    }
 
 def process_next(args: argparse.Namespace, transfers: Transfers) -> ProcessNextResult:
     """잠금을 점유 전부터 완료 보고까지 유지하며 작업 한 건을 처리한다.
@@ -228,27 +237,28 @@ def process_next(args: argparse.Namespace, transfers: Transfers) -> ProcessNextR
                                        input_video=source, output_ply=output)
             
         except ProcessStartError as error:
-            status = report_failure(transfers, job_id, lease, "processing-failed", args.retryable)
+            status = report_failure(transfers, job_id, lease, "processing-failed", retryable=False)
             raise ReportedJobFailure(job_id, status, str(error)) from error
         if result != 0:
-            failure = read_registration_failure(output.parent / "failure.json")
+            failure = read_processing_failure(output.parent / "failure.json")
 
             if failure is None:
                 message = f"Processing command exited with code {result}"
-                retryable = args.retryable
-            else:
-                message = f"COLMAP {failure.matching}: {failure}"
-                retryable = False
 
-            status = report_failure(
-                transfers, job_id, lease, "processing-failed", retryable, failure=failure
-            )
+            elif failure["code"] == "INSUFFICIENT_REGISTERED_IMAGES":
+                message = (
+                    f"COLMAP {failure['matching']}: "
+                    f"{failure['totalImages']}장 중 "
+                    f"{failure['registeredImages']}장 등록으로 학습 중단"
+                )
+            else:
+                message = f"Processing failed: {failure['code']}"
+            status = report_failure(transfers, job_id, lease, "processing-failed", retryable=False, failure=failure)
             raise ReportedJobFailure(job_id, status, message)
-        
         try:
             validate_ply(output)
         except (TransferError, OSError) as error:
-            status = report_failure(transfers, job_id, lease, "processing-failed", args.retryable)
+            status = report_failure(transfers, job_id, lease, "processing-failed", retryable=False)
             message = str(error) if isinstance(error, TransferError) else "Could not read the PLY result"
             raise ReportedJobFailure(job_id, status, message) from error
         try:
@@ -320,16 +330,16 @@ def run(args: argparse.Namespace, transfers: Transfers) -> None:
         try:
             result = supervise(job_id, lease, args.work_dir, args.processor, transfers)
         except ProcessStartError:
-            report_failure(transfers, job_id, lease, "processing-failed", args.retryable)
+            report_failure(transfers, job_id, lease, "processing-failed", retryable=False)
             raise
         if result != 0:
-            report_failure(transfers, job_id, lease, "processing-failed", args.retryable)
+            report_failure(transfers, job_id, lease, "processing-failed", retryable=False)
             raise TransferError(f"Processing command exited with code {result}")
         print(f"Processing command finished for job {job_id}; upload the result separately")
         return
     if args.action == "processing-failed":
         with local_processing_slot(args.work_dir):
-            report_failure(transfers, job_id, lease, "processing-failed", args.retryable)
+            report_failure(transfers, job_id, lease, "processing-failed", retryable=False)
         return
     with local_processing_slot(args.work_dir):
         if args.action == "upload":
@@ -361,15 +371,12 @@ def main() -> None:
         if action == "download":
             command.add_argument("--new-lease", action="store_true",
                                  help="Claim a queued job again and replace the saved lease")
-        if action in {"run-process", "process-next", "work-loop", "processing-failed"}:
-            command.add_argument("--retryable", action="store_true",
-                                 help="Retry a failed attempt, up to three total attempts")
         if action in {"run-process", "process-next", "work-loop"}:
             command.epilog = "Put -- before the local processing command."
     scene_command = commands.add_parser("build-3d-scene", 
                         help="Build a 3D scene from the input video and save the output PLY",)
     scene_command.add_argument("--matching", choices=["sequential", "exhaustive"], default="sequential",
-                               help="COLMAP matching strategy (default: sequential)")    
+                               help="COLMAP matching strategy (default: sequential)")
     
     argv = sys.argv[1:]
     if argv[:1] in (["run-process"], ["process-next"], ["work-loop"]):
