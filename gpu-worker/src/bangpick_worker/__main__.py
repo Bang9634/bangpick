@@ -127,7 +127,7 @@ def download_next_job(work_dir: Path, transfers: Transfers) -> tuple[str, str, P
         raise ReportedJobFailure(job_id, status, f"Could not save the lease for job {job_id}") from error
     print(f"Claimed job {job_id}")
     lease, source = download_assigned(job_id, lease, directory, transfers, True)
-    matching = next_job.get("matching", "sequential")
+    matching = next_job.get("matching", "exhaustive")
     return job_id, lease, source, matching
 
 
@@ -158,7 +158,7 @@ def complete_result(job_id: str, lease: str, transfers: Transfers) -> None:
     print(f"Result recorded for job {job_id}")
 
 
-def build_3d_scene(input_video: Path, output_ply: Path, *, matching: str = "sequential") -> Path:
+def build_3d_scene(input_video: Path, output_ply: Path, *, matching: str = "exhaustive") -> Path:
     """영상에서 프레임을 추출하고 COLMAP로 촬영 위치와 방향을 추정한 뒤 3DGS로 학습하여 PLY 파일경로를 반환"""
     if output_ply.exists():
         raise FileExistsError(f"PLY 출력 파일이 이미 존재합니다: {output_ply}")
@@ -375,8 +375,8 @@ def main() -> None:
             command.epilog = "Put -- before the local processing command."
     scene_command = commands.add_parser("build-3d-scene", 
                         help="Build a 3D scene from the input video and save the output PLY",)
-    scene_command.add_argument("--matching", choices=["sequential", "exhaustive"], default="sequential",
-                               help="COLMAP matching strategy (default: sequential)")
+    scene_command.add_argument("--matching", choices=["sequential", "exhaustive"], default="exhaustive",
+                               help="COLMAP matching strategy (default: exhaustive)")
     
     argv = sys.argv[1:]
     if argv[:1] in (["run-process"], ["process-next"], ["work-loop"]):

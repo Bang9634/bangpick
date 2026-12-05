@@ -96,17 +96,17 @@ def estimate_camera_poses(
     images_dir: Path,
     output_dir: Path,
     *,
-    matching: Literal["sequential", "exhaustive"] = "sequential",
-    # 매칭 기본값을 순차매칭으로 해놨음. 더 나은 매칭 알고리즘 찾으면 변경 가능.
+    matching: Literal["sequential", "exhaustive"] = "exhaustive",
+    # 기본은 전수매칭
 
     single_camera: bool = True,
 ) -> Path:
     
     """JPG -> 각 사진을 찍은 위치와 방향을 추정, 장면의 3D 점을 계산함.
-    결과가 여러 모델로 나뉘면, 촬영 위치와 방향을 알아낸 사진이 가장 많은 모델의 폴더 경로를 반환.
-    기본값은 촬영 순서상 가까운 사진끼리 비교함(순차 매칭).
-    이 방식으로 연결되는 사진이 적으면 matching="exhaustive"로 모든 사진 쌍을 비교할 수 있음.
-    영상 중간에 렌즈나 줌 배율이 바뀌었다면 single_camera=False로 카메라 내부 설정의 공유를 해제할 수 있음.
+    기본은 모든 사진 쌍을 비교하는 전수 매칭이며,
+    matching="sequential"을 지정하면 촬영 순서가 가까운 사진끼리 비교함.
+    영상 중간에 렌즈나 줌 배율이 바뀌었다면 single_camera=False로
+    카메라 내부 설정의 공유를 해제할 수 있음.
     """
 
     if matching not in {"sequential", "exhaustive"}:
