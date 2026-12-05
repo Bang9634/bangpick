@@ -14,6 +14,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.Set;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -27,6 +28,58 @@ class MediaJobs {
     private static final Duration RETRY_DELAY = Duration.ofSeconds(30);
     private static final Map<String, String> VIDEO_EXTENSIONS = Map.of(
             "video/mp4", ".mp4", "video/quicktime", ".mov", "video/webm", ".webm");
+    private static final Set<String> PROCESSING_FAILURE_CODES = Set.of(
+            // 기존 일반 처리 실패
+            "PROCESSING_FAILED",
+
+            // 영상 전처리
+            "PREPROCESS_FAILED",
+            "INPUT_VIDEO_NOT_FOUND",
+            "INVALID_PREPROCESS_SETTINGS",
+            "FRAME_OUTPUT_EXISTS",
+            "FFMPEG_NOT_FOUND",
+            "FRAME_EXTRACTION_FAILED",
+            "FRAME_EXTRACTION_TIMEOUT",
+            "NO_EXTRACTED_FRAMES",
+
+            // COLMAP 실행·카메라 등록
+            "COLMAP_FAILED",
+            "INVALID_COLMAP_SETTINGS",
+            "COLMAP_NOT_FOUND",
+            "COLMAP_COMMAND_FAILED",
+            "COLMAP_COMMAND_TIMEOUT",
+            "COLMAP_FEATURE_EXTRACTION_FAILED",
+            "COLMAP_FEATURE_EXTRACTION_TIMEOUT",
+            "COLMAP_MATCHING_FAILED",
+            "COLMAP_MATCHING_TIMEOUT",
+            "COLMAP_MAPPING_FAILED",
+            "COLMAP_MAPPING_TIMEOUT",
+            "INSUFFICIENT_REGISTERED_IMAGES",
+
+            // 학습 입력·실행 환경
+            "INVALID_TRAINING_SETTINGS",
+            "INVALID_NERFSTUDIO_SETTINGS",
+            "TRAINING_IMAGES_NOT_FOUND",
+            "COLMAP_MODEL_FILES_MISSING",
+            "TRAINING_OUTPUT_EXISTS",
+            "NERFSTUDIO_NOT_FOUND",
+            "NERFSTUDIO_FAILED",
+            "NERFSTUDIO_TIMEOUT",
+
+            // 학습·내보내기
+            "TRAINING_FAILED",
+            "TRAINING_TIMEOUT",
+            "TRAINING_CONFIG_NOT_FOUND",
+            "TRAINING_CHECKPOINT_NOT_FOUND",
+            "EXPORT_FAILED",
+            "EXPORT_TIMEOUT",
+
+            // PLY 검증
+            "PLY_NOT_FOUND",
+            "INVALID_PLY_HEADER",
+            "INVALID_GAUSSIAN_DATA",
+            "PLY_SIZE_MISMATCH"
+    );
 
     record Transfer(URI url, String method, Instant expiresAt, long sizeBytes) {
         @Override public String toString() { return "Transfer[method=" + method + ", sizeBytes=" + sizeBytes + "]"; }
@@ -151,23 +204,27 @@ class MediaJobs {
 
     @Transactional
     public JobView failProcessing(UUID id, UUID lease, Boolean retryable, String code, String matching, Integer registeredImages, Integer totalImages) {     
+        if (!Boolean.FALSE.equals(retryable)) {
+            throw new ResponseStatusException(BAD_REQUEST, "Processing failure requires retryable=false");
+        }
         if (code == null && matching == null && registeredImages == null && totalImages == null) {
             return failAttempt(id, lease, retryable, "PROCESSING_FAILED");
         }
-        if (!"INSUFFICIENT_REGISTERED_IMAGES".equals(code)) {
+        if (code == null || !PROCESSING_FAILURE_CODES.contains(code)) {
             throw new ResponseStatusException(BAD_REQUEST, "Unknown processing failure code");
         }
-        if (!"sequential".equals(matching) && !"exhaustive".equals(matching)) {
-            throw new ResponseStatusException(BAD_REQUEST, "Invalid COLMAP matching mode");
+        if ("INSUFFICIENT_REGISTERED_IMAGES".equals(code)) {
+            if (!"sequential".equals(matching) && !"exhaustive".equals(matching)) {
+                throw new ResponseStatusException(BAD_REQUEST, "Invalid COLMAP matching mode");
+            }
+            if (registeredImages == null || totalImages == null || totalImages <= 0 || registeredImages < 0 || registeredImages > totalImages) {
+                throw new ResponseStatusException(BAD_REQUEST, "Invalid registered image counts");
+            }
+        } else {
+            if (matching != null || registeredImages != null || totalImages != null) {
+                throw new ResponseStatusException(BAD_REQUEST, "Registration details require " + "INSUFFICIENT_REGISTERED_IMAGES");
+            }
         }
-        if (registeredImages == null || totalImages == null || totalImages <= 0
-                || registeredImages < 0 || registeredImages > totalImages) {
-            throw new ResponseStatusException(BAD_REQUEST, "Invalid registered image counts");
-        }
-        if (!Boolean.FALSE.equals(retryable)) {
-            throw new ResponseStatusException(BAD_REQUEST, "Registration failure requires user approval to retry");
-        }
-
         return failAttempt(id, lease, false, code);
     }
 
