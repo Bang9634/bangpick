@@ -32,6 +32,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.web.server.ConfigurableWebServerFactory;
+import org.springframework.boot.web.server.Ssl;
+import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -39,11 +42,12 @@ import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** Opt-in flow through the real backend API and Python Worker with a local HTTPS object store. */
+/** Opt-in HTTPS flow through the real backend API, Python Worker and a local object store. */
 @EnabledIfEnvironmentVariable(named = "BANGPICK_WORKER_E2E_PYTHON", matches = ".+")
 @SpringBootTest(classes = BangpickBackendApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "bangpick.media.enabled=true", "spring.flyway.enabled=true",
+        "server.address=127.0.0.1",
         "bangpick.auth.enabled=false",
         "bangpick.media.dev-token=" + MediaWorkerLocalFlowTests.OWNER,
         "bangpick.media.worker-token=" + MediaWorkerLocalFlowTests.WORKER,
@@ -62,6 +66,18 @@ class MediaWorkerLocalFlowTests {
     static class StorageConfiguration {
         @Bean @org.springframework.context.annotation.Primary
         LocalObjectStore storage() throws Exception { return new LocalObjectStore(); }
+
+        @Bean
+        WebServerFactoryCustomizer<ConfigurableWebServerFactory> backendTls(LocalObjectStore storage) {
+            return factory -> {
+                Ssl ssl = new Ssl();
+                ssl.setEnabled(true);
+                ssl.setKeyStore(storage.keystore.toUri().toString());
+                ssl.setKeyStoreType("PKCS12");
+                ssl.setKeyStorePassword(String.valueOf(LocalObjectStore.PASSWORD));
+                factory.setSsl(ssl);
+            };
+        }
     }
 
     @MockitoBean ObjectStorageClient ociClient;
@@ -82,6 +98,8 @@ class MediaWorkerLocalFlowTests {
                 .statusCode()).isEqualTo(200);
         assertThat(body(send(client, "POST", "/media/jobs/" + jobId + "/input-complete", OWNER, null), 200)
                 .path("status").asText()).isEqualTo("QUEUED");
+        assertThat(send(client, "POST", "/internal/media/jobs/claim-next", OWNER, null).statusCode())
+                .isEqualTo(401);
 
         Path python = Path.of(System.getenv("BANGPICK_WORKER_E2E_PYTHON"));
         Path source = Path.of("..", "gpu-worker", "src").toAbsolutePath().normalize();
@@ -95,7 +113,7 @@ class MediaWorkerLocalFlowTests {
         command.redirectErrorStream(true);
         command.environment().put("PYTHONPATH", source.toString());
         command.environment().put("SSL_CERT_FILE", storage.certificate.toString());
-        command.environment().put("BANGPICK_API_URL", "http://127.0.0.1:" + port + "/api");
+        command.environment().put("BANGPICK_API_URL", apiUrl());
         command.environment().put("BANGPICK_MEDIA_WORKER_TOKEN", WORKER);
         Process worker = command.start();
         if (!worker.waitFor(30, TimeUnit.SECONDS)) {
@@ -119,7 +137,7 @@ class MediaWorkerLocalFlowTests {
 
     private HttpResponse<String> send(HttpClient client, String method, String path, String token, String data)
             throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api" + path))
+        var request = HttpRequest.newBuilder(URI.create(apiUrl() + path))
                 .header("Authorization", "Bearer " + token);
         if ("POST".equals(method)) {
             request.header("Content-Type", "application/json")
@@ -128,6 +146,10 @@ class MediaWorkerLocalFlowTests {
             request.GET();
         }
         return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private String apiUrl() {
+        return "https://127.0.0.1:" + port + "/api";
     }
 
     private JsonNode body(HttpResponse<String> response, int status) {
@@ -155,13 +177,14 @@ class MediaWorkerLocalFlowTests {
         private final Map<String, Permission> grants = new ConcurrentHashMap<>();
         private final Map<String, byte[]> objects = new ConcurrentHashMap<>();
         private final Path directory;
+        private final Path keystore;
         final Path certificate;
         final SSLContext trustContext;
         private final HttpsServer server;
 
         LocalObjectStore() throws Exception {
             directory = Files.createTempDirectory("bangpick-local-store-");
-            Path keystore = directory.resolve("store.p12");
+            keystore = directory.resolve("store.p12");
             certificate = directory.resolve("certificate.pem");
             Path keytool = Path.of(System.getProperty("java.home"), "bin",
                     System.getProperty("os.name").startsWith("Windows") ? "keytool.exe" : "keytool");
@@ -211,7 +234,8 @@ class MediaWorkerLocalFlowTests {
             try (exchange) {
                 String id = exchange.getRequestURI().getPath().substring("/grants/".length());
                 Permission permission = grants.get(id);
-                if (permission == null || !permission.expiresAt().isAfter(Instant.now())) {
+                if (exchange.getRequestHeaders().containsKey("Authorization")
+                        || permission == null || !permission.expiresAt().isAfter(Instant.now())) {
                     exchange.sendResponseHeaders(403, -1);
                     return;
                 }
@@ -247,7 +271,7 @@ class MediaWorkerLocalFlowTests {
         @Override public void close() throws IOException {
             server.stop(0);
             Files.deleteIfExists(certificate);
-            Files.deleteIfExists(directory.resolve("store.p12"));
+            Files.deleteIfExists(keystore);
             Files.deleteIfExists(directory);
         }
     }
