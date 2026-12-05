@@ -9,7 +9,16 @@ from typing import Literal
 
 
 class ColmapError(Exception):
-    """COLMAP 실행 또는 결과 확인 실패."""
+    """COLMAP 실행 또는 결과 확인 실패사유와 오류코드 전달."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "COLMAP_FAILED"
+    ) -> None:
+        super().__init__(message)
+        self.code = code
 
 class InsufficientRegisteredImagesError(ColmapError):
     """COLMAP이 등록 이미지 수가 학습 기준에 미달."""
@@ -28,10 +37,23 @@ class InsufficientRegisteredImagesError(ColmapError):
         registered_ratio = registered_images / total_images
         super().__init__(
             f"{total_images}장 중 {registered_images}장 사용 가능 "
-            f"({registered_ratio:.1%}). 학습 기준은 100장 이상 및 20% 이상"
+            f"({registered_ratio:.1%}). 학습 기준은 100장 이상 및 20% 이상",
+            code="INSUFFICIENT_REGISTERED_IMAGES",
         )
 
-def _run_colmap(executable: str, command: str, *arguments: str) -> str:
+def _run_colmap(executable: str, command: str, *arguments: str, timeout_seconds: float) -> str:
+    """COLMAP 명령을 실행하고 단계별 실패, 시간초과를 구분."""
+
+    if timeout_seconds <= 0:
+        raise ColmapError("COLMAP 실행 제한 시간은 양수여야 합니다", code="INVALID_COLMAP_SETTINGS")
+
+    stage_codes = {
+        "feature_extractor": "COLMAP_FEATURE_EXTRACTION",
+        "sequential_matcher": "COLMAP_MATCHING",
+        "exhaustive_matcher": "COLMAP_MATCHING",
+        "mapper": "COLMAP_MAPPING",
+    }
+    stage_code = stage_codes.get(command, "COLMAP_COMMAND")
 
     try:
         completed = subprocess.run(
@@ -41,16 +63,18 @@ def _run_colmap(executable: str, command: str, *arguments: str) -> str:
             stderr=subprocess.STDOUT,
             encoding="utf-8",
             errors="replace",
+            timeout = timeout_seconds,
         )
 
     except FileNotFoundError:
-        raise ColmapError("PATH에서 COLMAP 실행 파일을 찾을 수 없습니다") from None
-    
+        raise ColmapError("PATH에서 COLMAP 실행 파일을 찾을 수 없습니다", code="COLMAP_NOT_FOUND") from None
+    except subprocess.TimeoutExpired:
+        raise ColmapError(f"COLMAP {command} 실행 시간 초과" f"(제한 {timeout_seconds:.1f}초)", code=f"{stage_code}_TIMEOUT") from None
     except subprocess.CalledProcessError as error:
         lines = (error.stdout or "").strip().splitlines()
         detail = "\n".join([f"종료 코드 {error.returncode}", *lines[-5:]])
-        raise ColmapError(f"COLMAP {command} 실행 실패\n{detail}") from None
-    
+        raise ColmapError(f"COLMAP {command} 실행 실패\n{detail}", code=f"{stage_code}_FAILED") from None
+
     return completed.stdout
 
 
@@ -126,22 +150,24 @@ def estimate_camera_poses(
             "--image_path", image_path,
             "--image_list_path", str(image_list),
             "--ImageReader.single_camera", "1" if single_camera else "0",
+            timeout_seconds=1800,
         )
 
         # 서로 다른 사진의 특징점끼리 매칭하는 단계
         matcher = f"{matching}_matcher"
-        matcher_help = _run_colmap(executable, matcher, "--help")
+        matcher_help = _run_colmap(executable, matcher, "--help", timeout_seconds=30,)
         match_limit = "--FeatureMatching.max_num_matches"
 
         if match_limit not in matcher_help:
             match_limit = "--SiftMatching.max_num_matches"
-        _run_colmap(executable, matcher, "--database_path", database_path, match_limit, "12000")
+        _run_colmap(executable, matcher, "--database_path", database_path, match_limit, "12000", timeout_seconds=1800,)
         # 특징점 매칭 상한이 32,768인데 내 GPU VRAM이 부족해서 12,000으로 낮춰놨음.
         _run_colmap(
             executable, "mapper",
             "--database_path", database_path,
             "--image_path", image_path,
             "--output_path", str(sparse_dir),
+            timeout_seconds=1800,
         )
 
         # COLMAP 모델 검사
