@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { AccountControls } from '../auth/AccountControls'
 import { getAdminAccessStatus } from '../auth/api'
 import { useAccount } from '../auth/useAccount'
-import { DEV_AUTH, DEV_HOME, rememberAuthReturn } from './navigation'
+import { DEV_AUTH, DEV_HOME, DEV_MEDIA, rememberAuthReturn } from './navigation'
 import './dev.css'
 
 export function DevHome() {
@@ -11,6 +11,7 @@ export function DevHome() {
       <h1>개발 테스트</h1>
       <ul className="dev-links">
         <li><a href={DEV_AUTH}>인증 테스트</a></li>
+        <li><a href={DEV_MEDIA}>영상 등록·미리보기 테스트</a></li>
       </ul>
     </main>
   )

@@ -14,6 +14,15 @@ export type JobDetail = Job & {
 type Started = { jobId: string; transfer: Transfer }
 type MediaRequest = { method?: 'GET' | 'POST'; payload?: object; signal?: AbortSignal }
 
+export class MediaRequestError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
 async function requestMedia<T>(token: string | null, path: string,
   { method = 'GET', payload, signal }: MediaRequest = {}): Promise<T> {
   const headers: Record<string, string> = token !== null
@@ -33,7 +42,7 @@ async function requestMedia<T>(token: string | null, path: string,
       409: '작업 상태나 업로드된 파일을 확인하세요. 업로드가 만료됐다면 다시 시작하세요.',
       502: '스토리지 요청에 실패했습니다. 백엔드의 OCI 설정과 권한을 확인하세요.',
     }
-    throw new Error(messages[response.status] ?? '백엔드 요청에 실패했습니다.')
+    throw new MediaRequestError(response.status, messages[response.status] ?? '백엔드 요청에 실패했습니다.')
   }
   return response.json() as Promise<T>
 }

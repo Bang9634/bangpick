@@ -15,10 +15,11 @@ function render(Page: ComponentType) {
 
 if (import.meta.env.DEV) {
   void Promise.all([import('./dev/navigation'), import('./dev/DevPages')]).then(
-    ([{ currentDevPath, DEV_HOME, DEV_AUTH }, { DevHome, DevAuth }]) => {
+    async ([{ currentDevPath, DEV_HOME, DEV_AUTH, DEV_MEDIA }, { DevHome, DevAuth }]) => {
       const path = currentDevPath()
       if (path === DEV_HOME) render(DevHome)
       else if (path === DEV_AUTH) render(DevAuth)
+      else if (path === DEV_MEDIA) render((await import('./dev/DevMedia')).DevMedia)
       else render(App)
     },
   )

@@ -4,7 +4,7 @@
 
 | 영역 | 현재 코드에 포함된 기능 |
 | --- | --- |
-| 프론트엔드 | Google 로그인·로그아웃 조작, 영상 전송·작업 조회 함수, Spark·Three.js 기반 PLY 뷰어 |
+| 프론트엔드 | Google 로그인·로그아웃 조작, 개발용 영상 등록·작업 조회·Spark 기반 PLY 미리보기 화면 |
 | 백엔드 | 회원 세션·관리자 접근 제어, 회원별 영상·PLY 접근, 작업 상태와 결과 키 관리, 대기 작업 선택·점유, 만료 작업 수동 복구 API, COLMAP 등록 기준 미달 실패 보고 검증 |
 | GPU Worker | 대기 작업의 단건·반복 처리, 지정 작업 수동 전송, 로컬 처리 명령 감시·자동 heartbeat, 프레임 추출·COLMAP·3DGS 학습을 잇는 `build-3d-scene` 처리 명령 |
 | 로컬 인프라 | 웹·백엔드·MySQL Compose, Worker 별도 Compose와 GPU 할당 설정 |
@@ -69,3 +69,5 @@ Google 로그인과 OCI 전송은 각각 설정을 켜서 사용합니다. 환�
 2026-12-05 Worker HTTPS 전송 검증: 임시 H2와 로컬 HTTPS 저장소를 사용해 실제 백엔드 API와 Python Worker를 HTTPS로 연결했습니다. 브라우저 개발 토큰의 작업 점유 요청은 `401`로 거부됐고, Worker 토큰으로는 합성 입력 다운로드부터 테스트 PLY 업로드, `RESULT_READY`, 미리보기 바이트 일치까지 확인했습니다. 저장소 요청에 인증 헤더가 없는 것도 검사했습니다. 백엔드 `verify`는 이 통합 테스트를 포함해 33개 통과(선택 MySQL 테스트 4개 제외), Worker 단위 테스트는 45개 통과(실영상 GPU 테스트 1개 제외)했습니다. 실제 Runpod에서 팀 백엔드·OCI 버킷으로 전송하는 검증이 남아 있습니다. [재현 방법](../backend/README.md#로컬-apiworker-전송-통합-테스트)
 
 2026-12-05 Runpod Worker 이미지 로컬 검증: GPU를 전달하지 않은 `linux/amd64` Docker 빌드에서 CUDA 지원 COLMAP과 gsplat 확장을 컴파일했습니다. 첫 빌드는 gsplat 컴파일 중 Docker 연결이 끊겼고, Docker 복구 후 COLMAP 캐시를 사용하고 gsplat 병렬 작업을 1개로 낮춰 완료했습니다. `cuobjdump`로 두 바이너리에 `sm_75`와 `sm_89` 코드가 포함된 것을 확인했습니다. 새 컨테이너에서 Worker CLI와 로컬 `sm_75` GPU의 COLMAP 추출·매칭, gsplat 렌더링·역전파가 통과했습니다. GPU 점검은 네트워크를 차단한 상태에서 합성 입력으로 실행했습니다. 새 Runpod Pod에서의 이미지 실행과 영상 전체 학습은 검증 대기입니다. [빌드·실행 방법](../infra/README.md#runpod-worker-이미지)
+
+2026-12-05 개발용 영상 등록·미리보기 검증: `/_dev/media`에서 저장 확인 재시도, 대기·처리·완료 상태 갱신, 읽기 URL 재발급, 기존 작업 재조회와 `404` 이후 자동 조회 중단을 확인했습니다. Chromium에서 백엔드·저장소 응답을 대체해 합성 PLY를 소프트웨어 WebGL로 렌더링했습니다. 회원 로그인 복귀와 CSRF 요청, 프로덕션 빌드의 기본 앱 표시도 해당 테스트에서 확인했습니다. 프론트 lint와 build가 통과했습니다. 실제 OAuth·OCI·Runpod를 잇는 전체 흐름은 별도 검증이 필요합니다. [개발 화면 사용법](../frontend/README.md#영상-전송과-ply-미리보기)
