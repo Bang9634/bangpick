@@ -3,6 +3,7 @@ set -euo pipefail
 
 worker_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 runtime_dir=${1:-/workspace/bangpick-runtime}
+build_architectures=${2:-}
 colmap_commit=682ea9ac4020a143047758739259b3ff04dabe8d
 ffmpeg_version=7:4.4.2-0ubuntu0.22.04.1
 
@@ -12,14 +13,21 @@ if [[ $ID != ubuntu || $VERSION_ID != 22.04 || $(uname -m) != x86_64 || $EUID !=
     exit 1
 fi
 
-nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+if [[ -z $build_architectures ]]; then
+    nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+elif [[ ! $build_architectures =~ ^[0-9]{2}(\;[0-9]{2})*$ ]]; then
+    echo 'Use a semicolon-separated list of CUDA architectures, such as 75;89.' >&2
+    exit 1
+fi
 nvcc_version=$(nvcc --version)
 if [[ $nvcc_version != *'release 12.4,'* ]]; then
     echo 'The CUDA 12.4 compiler is required.' >&2
     exit 1
 fi
 
-cuda_arch=$(python3.11 - <<'PY'
+cuda_arch=$(python3.11 - "$build_architectures" <<'PY'
+import sys
+
 import torch
 import torchvision
 
@@ -28,6 +36,9 @@ if (torch.__version__, torchvision.__version__, torch.version.cuda) != (
 ):
     raise SystemExit(f"Expected torch 2.4.1 and torchvision 0.19.1 (CUDA 12.4), got "
                      f"{torch.__version__}, {torchvision.__version__}, CUDA {torch.version.cuda}.")
+if sys.argv[1]:
+    print(sys.argv[1])
+    raise SystemExit(0)
 if torch.cuda.device_count() != 1:
     raise SystemExit("Exactly one visible GPU is required for this experiment.")
 torch.ones(1, device="cuda").add_(1)
@@ -53,7 +64,10 @@ python -m pip install \
     'torch==2.4.1+cu124' 'torchvision==0.19.1+cu124' 'numpy==1.26.4' \
     'nerfstudio==1.1.5' 'gsplat==1.4.0'
 
-source_dir="$runtime_dir/colmap-src"
+colmap_work_dir=${BANGPICK_COLMAP_BUILD_DIR:-$runtime_dir}
+source_dir="$colmap_work_dir/colmap-src"
+build_dir="$colmap_work_dir/colmap-build"
+mkdir -p -- "$colmap_work_dir"
 if [[ ! -e $source_dir ]]; then
     git clone --branch 3.11.1 --depth 1 https://github.com/colmap/colmap.git "$source_dir"
 fi
@@ -61,14 +75,16 @@ if [[ $(git -C "$source_dir" rev-parse HEAD) != "$colmap_commit" ]]; then
     echo 'The COLMAP source directory must be at the pinned 3.11.1 commit.' >&2
     exit 1
 fi
-cmake -S "$source_dir" -B "$runtime_dir/colmap-build" -G Ninja \
+cmake -S "$source_dir" -B "$build_dir" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$runtime_dir/colmap" \
     -DCUDA_ENABLED=ON -DCMAKE_CUDA_ARCHITECTURES="$cuda_arch" \
     -DGUI_ENABLED=OFF -DOPENGL_ENABLED=OFF -DIPO_ENABLED=OFF
-cmake --build "$runtime_dir/colmap-build" --parallel "${MAX_JOBS:-2}"
-cmake --install "$runtime_dir/colmap-build"
+cmake --build "$build_dir" --parallel "${MAX_JOBS:-2}"
+cmake --install "$build_dir"
 
 export PATH="$runtime_dir/colmap/bin:$PATH"
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$worker_dir/src"
-bash "$worker_dir/runpod/check.sh"
+if [[ -z $build_architectures ]]; then
+    bash "$worker_dir/runpod/check.sh"
+fi
 python -m pip freeze --local > "$runtime_dir/python-packages.txt"

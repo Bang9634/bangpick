@@ -53,7 +53,7 @@ Worker 실행 환경에 `BANGPICK_API_URL`과 `BANGPICK_MEDIA_WORKER_TOKEN`을 �
 2. COLMAP으로 카메라 위치를 추정합니다(`colmap/`). `--matching`은 `sequential`(기본) 또는 `exhaustive`입니다.
 3. Nerfstudio `splatfacto`로 학습하고(`3dgs/`) Gaussian Splat PLY를 내보낸 뒤 출력 경로로 옮깁니다.
 
-중간 결과는 출력 PLY와 같은 점유별 폴더 `<job-id>/attempts/<lease-id>/`에 남습니다. 실행 환경의 PATH에서 `ffmpeg`, `colmap`, `ns-train`, `ns-export`를 찾을 수 있어야 하고, 3DGS 학습에는 CUDA GPU가 필요합니다. 현재 Worker 이미지에는 이 도구가 없습니다. 실행 예와 환경은 [실험 0003](../docs/experiments/0003-worker-queue-local-video.md)·[0004](../docs/experiments/0004-exhaustive-3dgs-viewer.md)에 있습니다.
+중간 결과는 출력 PLY와 같은 점유별 폴더 `<job-id>/attempts/<lease-id>/`에 남습니다. 실행 환경의 PATH에서 `ffmpeg`, `colmap`, `ns-train`, `ns-export`를 찾을 수 있어야 하고, 3DGS 학습에는 CUDA GPU가 필요합니다. [Runpod Worker 이미지](../infra/README.md#runpod-worker-이미지)에 이 도구가 포함됩니다. 실행 예와 환경은 [실험 0003](../docs/experiments/0003-worker-queue-local-video.md)·[0004](../docs/experiments/0004-exhaustive-3dgs-viewer.md)에 있습니다.
 
 COLMAP이 선택한 모델에 등록한 이미지가 100장 미만이거나 전체의 20% 미만이면 학습 전에 중단하고, 같은 폴더에 `failure.json`(`code`, `matching`, `registeredImages`, `totalImages`)을 남긴 뒤 종료 코드 1로 끝납니다. `process-next`는 이 파일을 읽어 등록 정보와 함께 `processing-failed`를 보고합니다. 같은 입력으로 재시도해도 결과가 달라지지 않으므로 `--retryable`과 관계없이 `retryable: false`로 보고해 작업은 `FAILED`가 됩니다.
 

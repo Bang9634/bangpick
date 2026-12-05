@@ -60,8 +60,22 @@ Linux NVIDIA GPU 장비에서 GPU 할당 설정을 추가하는 명령은 다음
 docker compose -f infra/compose.worker.yaml -f infra/compose.worker.gpu.yaml run --build --rm worker --help
 ```
 
-GPU override는 컨테이너에 GPU를 할당합니다. 호스트에는 NVIDIA 드라이버와 Container Toolkit이 필요합니다. 현재 Worker 이미지는 전송용 Python 환경이며 CUDA·PyTorch·COLMAP·Nerfstudio를 포함하지 않습니다.
+GPU override는 전송용 이미지에 GPU를 할당합니다. 호스트에는 NVIDIA 드라이버와 Container Toolkit이 필요합니다. 학습 환경을 포함한 이미지는 [Runpod Worker 이미지](#runpod-worker-이미지)를 사용합니다.
 
 현재 `worker-work` 볼륨을 `/work`에 연결합니다. 보존해야 하는 작업 파일은 컨테이너의 임시 쓰기 계층에만 두지 않습니다. 로컬 작업 공간의 정리와 원본 영상의 서버 보관 정책은 별개입니다.
 
 초기 단일 GPU 배포에서는 GPU 서버마다 `work-loop` 프로세스를 **하나만** 실행하고 `--work-dir /work`를 고정합니다. 수동 처리·업로드 명령도 같은 `/work` 볼륨을 사용해야 기존 파일 잠금을 공유합니다. Compose의 `worker-work` 볼륨은 그 경로를 보존하지만, 현재 이미지는 실제 학습 명령을 포함하지 않고 Compose에도 `work-loop` 실행 명령이 설정돼 있지 않습니다. 실제 프로세서가 연결되기 전에는 이 구성을 학습 서비스로 기동할 수 없습니다. `docker compose run`을 여러 번 호출하거나 다른 작업 디렉터리를 지정하면 인스턴스가 늘어날 수 있으므로 배포 시 실행 수를 별도로 관리합니다. [선택 이유와 잠금 범위](../docs/decisions/0007-single-gpu-worker.md)를 참고하세요.
+
+## Runpod Worker 이미지
+
+[`Dockerfile.runpod`](../gpu-worker/Dockerfile.runpod)은 [독립 실행 실험](../docs/experiments/0005-runpod-standalone-reconstruction.md#기준-환경)에서 로컬 GPU로 검증한 Ubuntu 22.04 기준 이미지를 사용합니다. Worker 패키지와 FFmpeg, CUDA 지원 COLMAP, Nerfstudio, gsplat CUDA 확장을 이미지에 설치합니다. COLMAP과 gsplat의 기본 컴파일 대상은 연산 능력 7.5 RTX 2060 SUPER와 8.9 RTX 4090입니다. 다른 GPU를 대상으로 빌드할 때는 기준 PyTorch·CUDA가 그 GPU를 지원하는지 확인한 뒤 `--build-arg 'CUDA_ARCHITECTURES=86;89'`처럼 지정합니다. 패키지 버전 목록은 이미지의 `/opt/bangpick-runtime/python-packages.txt`에 있습니다.
+
+저장소 루트에서 빌드합니다. 빌드에는 GPU가 필요 없고, 마지막 명령의 CUDA 점검에 GPU가 필요합니다.
+
+```sh
+docker build --platform linux/amd64 -f gpu-worker/Dockerfile.runpod -t bangpick-worker:runpod-local gpu-worker
+docker run --rm bangpick-worker:runpod-local --help
+docker run --rm --gpus 1 --entrypoint bash bangpick-worker:runpod-local /app/runpod/check.sh
+```
+
+Runpod Pod에서는 레지스트리에 올린 이미지의 태그 또는 다이제스트를 지정하고 GPU 1개를 할당합니다. Docker 시작 명령을 비우면 이미지가 `work-loop` 하나를 실행합니다. 환경변수로 `BANGPICK_API_URL`과 `BANGPICK_MEDIA_WORKER_TOKEN`을 전달하고, `/workspace`에 영속 볼륨을 연결합니다. Worker는 `/workspace/bangpick-worker`에 점유 기록과 처리 파일을 보존합니다. 수동 명령을 같은 Pod에서 실행할 때도 이 경로를 사용합니다. [Runpod Pod 템플릿](https://docs.runpod.io/pods/templates/overview) · [Worker 설정](../gpu-worker/README.md#gpu-worker)

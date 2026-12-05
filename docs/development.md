@@ -20,7 +20,7 @@ Google 로그인과 OCI 전송은 각각 설정을 켜서 사용합니다. 환�
 | Worker | Python 3.11 이상 | [Worker 전송 명령](../gpu-worker/README.md) |
 | 컨테이너 | Docker·Compose v2.30 이상, MySQL 8.4 | [Docker와 GPU 설정](../infra/README.md) |
 
-컨테이너로만 실행할 때 호스트에 Node.js·Java·Python을 모두 설치할 필요는 없습니다. Worker 전송 테스트에는 GPU가 필요하지 않습니다. `build-3d-scene` 실행에는 FFmpeg·COLMAP·Nerfstudio와 CUDA GPU가 필요하며 현재 Worker 이미지에는 포함되지 않습니다. 실제 학습 환경은 [실험 기록](experiments/README.md)에 남깁니다.
+컨테이너로만 실행할 때 호스트에 Node.js·Java·Python을 모두 설치할 필요는 없습니다. Worker 전송 테스트에는 GPU가 필요하지 않습니다. `build-3d-scene`은 [Runpod Worker 이미지](../infra/README.md#runpod-worker-이미지)에 패키징한 FFmpeg·COLMAP·Nerfstudio와 CUDA GPU를 사용합니다. 실제 학습 환경과 재구성 결과는 [실험 기록](experiments/README.md)에 남깁니다.
 
 ## 영상·PLY 전송 검증
 
@@ -67,3 +67,5 @@ Google 로그인과 OCI 전송은 각각 설정을 켜서 사용합니다. 환�
 2026-11-22 재구성 처리 명령 연결: Worker에 FFmpeg 프레임 추출·COLMAP 카메라 추정·Nerfstudio 학습을 잇는 `build-3d-scene`을 추가하고 `process-next`의 처리 명령으로 연결했습니다. 등록 이미지가 기준(100장·20%)에 미달하면 `failure.json`을 남기고 `processing-failed`에 등록 정보를 담아 `retryable: false`로 보고하며, 백엔드는 이 형식을 검증하고 재시도 허용 값을 거부합니다. 팀원이 직접 실행한 결과, 대표 영상의 순차 매칭은 495장 중 2장만 등록돼 학습 전 `FAILED`로 보고됐고([실험 0003](experiments/0003-worker-queue-local-video.md)), 같은 JPG의 전수 매칭 모델(283장 등록)로는 학습 함수가 PLY를 생성해 뷰어에 표시됐습니다([실험 0004](experiments/0004-exhaustive-3dgs-viewer.md)). 현재 `claim-next` 응답에 매칭 방식이 없어 큐 처리는 항상 순차 매칭을 사용합니다. 0004는 큐를 거치지 않고 학습 함수를 직접 호출했으므로, 한 작업에서 점유부터 PLY 업로드·완료 보고까지 이어진 실행과 OCI·Linux GPU 컨테이너 실행은 아직 검증되지 않았습니다. 2026-12-01 Worker 단위 테스트 46개 중 45개 통과, GPU 재구성 테스트 1개는 환경변수가 없어 건너뛰었습니다.
 
 2026-12-05 Worker HTTPS 전송 검증: 임시 H2와 로컬 HTTPS 저장소를 사용해 실제 백엔드 API와 Python Worker를 HTTPS로 연결했습니다. 브라우저 개발 토큰의 작업 점유 요청은 `401`로 거부됐고, Worker 토큰으로는 합성 입력 다운로드부터 테스트 PLY 업로드, `RESULT_READY`, 미리보기 바이트 일치까지 확인했습니다. 저장소 요청에 인증 헤더가 없는 것도 검사했습니다. 백엔드 `verify`는 이 통합 테스트를 포함해 33개 통과(선택 MySQL 테스트 4개 제외), Worker 단위 테스트는 45개 통과(실영상 GPU 테스트 1개 제외)했습니다. 실제 Runpod에서 팀 백엔드·OCI 버킷으로 전송하는 검증이 남아 있습니다. [재현 방법](../backend/README.md#로컬-apiworker-전송-통합-테스트)
+
+2026-12-05 Runpod Worker 이미지 로컬 검증: GPU를 전달하지 않은 `linux/amd64` Docker 빌드에서 CUDA 지원 COLMAP과 gsplat 확장을 컴파일했습니다. 첫 빌드는 gsplat 컴파일 중 Docker 연결이 끊겼고, Docker 복구 후 COLMAP 캐시를 사용하고 gsplat 병렬 작업을 1개로 낮춰 완료했습니다. `cuobjdump`로 두 바이너리에 `sm_75`와 `sm_89` 코드가 포함된 것을 확인했습니다. 새 컨테이너에서 Worker CLI와 로컬 `sm_75` GPU의 COLMAP 추출·매칭, gsplat 렌더링·역전파가 통과했습니다. GPU 점검은 네트워크를 차단한 상태에서 합성 입력으로 실행했습니다. 새 Runpod Pod에서의 이미지 실행과 영상 전체 학습은 검증 대기입니다. [빌드·실행 방법](../infra/README.md#runpod-worker-이미지)
