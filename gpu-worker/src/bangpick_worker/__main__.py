@@ -14,9 +14,9 @@ from uuid import UUID
 from .transfers import CHUNK_SIZE, PermanentTransferError, TransferError, Transfers
 from .supervisor import ProcessStartError, local_processing_slot, renew_lease, supervise, supervise_in_slot
 
-from .preprocess import extract_frames
-from .colmap_poses import InsufficientRegisteredImagesError ,estimate_camera_poses
-from .train_3dgs import train_3dgs
+from .preprocess import PreprocessError, extract_frames
+from .colmap_poses import ColmapError, InsufficientRegisteredImagesError ,estimate_camera_poses
+from .train_3dgs import TrainingError, train_3dgs
 
 class ProcessNextResult(Enum):
     NO_JOB = "no_job"
@@ -395,19 +395,24 @@ def main() -> None:
             try:
                 build_3d_scene(Path(input_video), Path(output_ply), matching=args.matching)
 
-            except InsufficientRegisteredImagesError as error:
+            except (PreprocessError, ColmapError, TrainingError) as error:
                 failure = {
-                    "code": "INSUFFICIENT_REGISTERED_IMAGES",
-                    "matching": error.matching,
-                    "registeredImages": error.registered_images,
-                    "totalImages": error.total_images,
+                    "code": error.code,
                 }
 
+                if isinstance(error, InsufficientRegisteredImagesError):
+                    failure.update({
+                        "matching": error.matching,
+                        "registeredImages": error.registered_images,
+                        "totalImages": error.total_images,
+                    })
+
                 failure_path = Path(output_ply).parent / "failure.json"
+                failure_path.parent.mkdir(parents=True, exist_ok=True)
+
                 temporary_path = failure_path.with_suffix(".json.tmp")
                 temporary_path.write_text(json.dumps(failure), encoding="utf-8")
                 temporary_path.replace(failure_path)
-
                 parser.exit(1, f"{error}\n")
             return
         
