@@ -1,0 +1,112 @@
+import { http, HttpResponse } from 'msw'
+import type { JobDetail, JobStatus, Transfer } from '@/media/api'
+import { currentMember } from '../session'
+import { createSamplePly } from '../samplePly'
+import { hasValidCsrf } from './auth'
+
+// contracts/README.md의 "영상·PLY 전송" 중 브라우저 API를 따른다.
+// Worker 처리는 저장 확인 뒤 경과 시간으로 흉내 낸다.
+const storageOrigin = 'https://mock-storage.bangpick.invalid'
+const queuedMs = 3_000
+const processingMs = 8_000
+const maxSourceBytes = 512 * 1024 * 1024
+const sourceTypes = new Set(['video/mp4', 'video/quicktime', 'video/webm'])
+
+type MockJob = { jobId: string; owner: string; uploaded: boolean; confirmedAt: number | null }
+const jobs = new Map<string, MockJob>()
+let samplePly: Uint8Array | null = null
+
+function ownerOf(request: Request): string | null {
+  if (request.headers.get('Authorization')?.startsWith('Bearer ')) return 'dev-token'
+  return currentMember()?.id ?? null
+}
+
+function statusOf(job: MockJob): JobStatus {
+  if (job.confirmedAt === null) return 'UPLOADING'
+  const elapsed = Date.now() - job.confirmedAt
+  if (elapsed < queuedMs) return 'QUEUED'
+  if (elapsed < processingMs) return 'PROCESSING'
+  return 'RESULT_READY'
+}
+
+function transfer(path: string, method: Transfer['method'], sizeBytes: number): Transfer {
+  const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString()
+  return { url: `${storageOrigin}/${path}`, method, expiresAt, sizeBytes }
+}
+
+/** 인증·소유권 확인. 실패하면 응답을, 통과하면 작업을 반환한다. */
+function authorize(request: Request, jobId?: string): Response | { owner: string; job?: MockJob } {
+  const usesSession = !request.headers.has('Authorization')
+  if (usesSession && request.method === 'POST' && !hasValidCsrf(request)) {
+    return new HttpResponse(null, { status: currentMember() ? 403 : 401 })
+  }
+  const owner = ownerOf(request)
+  if (!owner) return new HttpResponse(null, { status: 401 })
+  if (jobId === undefined) return { owner }
+  const job = jobs.get(jobId)
+  if (!job || job.owner !== owner) return new HttpResponse(null, { status: 404 })
+  return { owner, job }
+}
+
+export const mediaHandlers = [
+  http.post('/api/media/jobs', async ({ request }) => {
+    const auth = authorize(request)
+    if (auth instanceof Response) return auth
+    const { contentType, sizeBytes } = await request.json() as { contentType?: string; sizeBytes?: number }
+    if (!contentType || !sourceTypes.has(contentType) || !Number.isSafeInteger(sizeBytes)
+      || sizeBytes! <= 0 || sizeBytes! > maxSourceBytes) {
+      return new HttpResponse(null, { status: 400 })
+    }
+    const jobId = crypto.randomUUID()
+    jobs.set(jobId, { jobId, owner: auth.owner, uploaded: false, confirmedAt: null })
+    return HttpResponse.json({ jobId, transfer: transfer(`inputs/${jobId}/source`, 'PUT', sizeBytes!) })
+  }),
+
+  http.post('/api/media/jobs/:jobId/input-complete', ({ request, params }) => {
+    const auth = authorize(request, String(params.jobId))
+    if (auth instanceof Response) return auth
+    const job = auth.job!
+    if (!job.uploaded) return new HttpResponse(null, { status: 409 })
+    job.confirmedAt ??= Date.now()
+    return HttpResponse.json({ jobId: job.jobId, status: statusOf(job) })
+  }),
+
+  http.get('/api/media/jobs/:jobId', ({ request, params }) => {
+    const auth = authorize(request, String(params.jobId))
+    if (auth instanceof Response) return auth
+    const job = auth.job!
+    const status = statusOf(job)
+    const detail: JobDetail = {
+      jobId: job.jobId,
+      status,
+      errorCode: null,
+      attemptCount: status === 'PROCESSING' || status === 'RESULT_READY' ? 1 : 0,
+      retryAvailableAt: null,
+    }
+    return HttpResponse.json(detail)
+  }),
+
+  http.post('/api/media/jobs/:jobId/preview', ({ request, params }) => {
+    const auth = authorize(request, String(params.jobId))
+    if (auth instanceof Response) return auth
+    const job = auth.job!
+    if (statusOf(job) !== 'RESULT_READY') return new HttpResponse(null, { status: 409 })
+    samplePly ??= createSamplePly()
+    return HttpResponse.json(transfer(`outputs/${job.jobId}/mock/room.ply`, 'GET', samplePly.byteLength))
+  }),
+
+  // 브라우저가 임시 URL로 직접 보내는 스토리지 요청
+  http.put(`${storageOrigin}/inputs/:jobId/source`, ({ params }) => {
+    const job = jobs.get(String(params.jobId))
+    if (!job) return new HttpResponse(null, { status: 404 })
+    job.uploaded = true
+    return new HttpResponse(null, { status: 200 })
+  }),
+
+  http.get(`${storageOrigin}/outputs/:jobId/mock/room.ply`, () => {
+    samplePly ??= createSamplePly()
+    return new HttpResponse(samplePly.slice().buffer, {
+      headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(samplePly.byteLength) },
+    })
+  }),
+]
