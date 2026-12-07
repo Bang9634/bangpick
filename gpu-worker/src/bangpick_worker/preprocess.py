@@ -180,14 +180,7 @@ def _select_motion_frames(
     min_interval: float = 0.05,
     max_interval: float = 0.5,
 ) -> list[int]:
-    """움직임을 누적해 JPG로 저장할 원본 프레임 번호를 선택함.
-
-    frames의 각 항목은 다음 순서임.
-    (원본 프레임 번호, 원본 촬영 시각(초), 직전 원본 프레임과의 움직임)
-
-    움직임은 픽셀 변위 크기의 중앙값이며 실제 이동 거리가 아님.
-    최소 간격으로 과도한 연속 선택을 제한하고, 최대 간격으로 장시간 프레임이 선택되지 않는 것을 방지함.
-    """
+    """움직임을 누적해 JPG로 저장할 원본 프레임 번호를 선택함."""
     if not math.isfinite(movement_threshold) or movement_threshold <= 0:
         raise PreprocessError(
             "움직임 기준은 양수여야 합니다",
@@ -216,10 +209,7 @@ def _select_motion_frames(
     for frame_index, timestamp, movement in frames[1:]:
         accumulated_movement += movement
         elapsed = timestamp - last_selected_time
-
         enough_movement = accumulated_movement >= movement_threshold
-
-        # 촬영 시각 계산의 작은 부동소수점 오차를 허용함.
         enough_time = elapsed + 1e-9 >= min_interval
         interval_limit_reached = elapsed + 1e-9 >= max_interval
 
@@ -228,9 +218,7 @@ def _select_motion_frames(
             last_selected_time = timestamp
             accumulated_movement = 0.0
 
-    # 마지막 프레임은 최소 간격과 관계없이 보존함.
     last_frame_index = frames[-1][0]
-
     if selected[-1] != last_frame_index:
         selected.append(last_frame_index)
 
@@ -280,49 +268,131 @@ def _fit_motion_threshold(
             upper = threshold
     return best_threshold, best_selected
 
-def extract_frames(video_path: Path, output_dir: Path, *, fps: int = 6) -> int:
-    """영상에서 JPG를 추출 후, output_dir에 저장함"""
-
+def extract_frames(video_path: Path, output_dir: Path, *, fps: int = 9) -> int:
+    """움직임에 따라 프레임을 선택해 원본 해상도 JPG로 저장함."""
     if not video_path.is_file():
         raise PreprocessError("영상 파일이 없습니다", code="INPUT_VIDEO_NOT_FOUND")
-    
-    if fps <= 0:
-        raise PreprocessError("프레임 속도는 양수여야 합니다", code="INVALID_PREPROCESS_SETTINGS")
-    
+
+    if type(fps) is not int or fps <= 0:
+        raise PreprocessError(
+            "목표 사진 수 계산에 쓰는 fps는 양의 정수여야 합니다",
+            code="INVALID_PREPROCESS_SETTINGS",
+        )
+
     if output_dir.exists():
-        raise PreprocessError("프레임 출력 디렉터리가 이미 존재합니다", code="FRAME_OUTPUT_EXISTS")
+        raise PreprocessError(
+            "프레임 출력 디렉터리가 이미 존재합니다",
+            code="FRAME_OUTPUT_EXISTS",
+        )
 
-    output_dir.parent.mkdir(parents=True, exist_ok=True)
-    # 같은 작업 폴더에서 임시로 추출하고 성공한 이미지 디렉터리만 공개
+    deadline = time.monotonic() + 1800
 
-    with TemporaryDirectory(prefix=".preprocess-", dir=output_dir.parent) as temporary:
-        # 임시 디렉터리 생성 (작업 끝나면 자동 삭제)
-        staged = Path(temporary) / "images"
-        staged.mkdir()
+    try:
+        output_dir.parent.mkdir(parents=True, exist_ok=True)
 
-        # 현재 6fps로 고정되어 있음.
-        # 추후 빠르게 지나가는 구간 보완 예정
-        command = [
-            "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-xerror",
-            "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska",
-            "-i", str(video_path.resolve()),
-            "-map", "0:V:0", "-vf", f"fps={fps}", "-q:v", "2", "frame_%06d.jpg",
-        ]
+        with TemporaryDirectory(
+            prefix=".preprocess-",
+            dir=output_dir.parent,
+        ) as temporary:
+            work_dir = Path(temporary)
+            staged = work_dir / "images"
+            staged.mkdir()
+            remaining = deadline - time.monotonic()
 
-        try:
-            subprocess.run(command, cwd=staged, check=True, capture_output=True, timeout=1800)
-        except FileNotFoundError:
-            raise PreprocessError("FFmpeg가 설치되지 않았습니다", code="FFMPEG_NOT_FOUND") from None
-        except subprocess.TimeoutExpired:
-            raise PreprocessError("FFmpeg 프레임 추출이 시간 초과되었습니다", code="FRAME_EXTRACTION_TIMEOUT") from None
-        except subprocess.CalledProcessError as error:
-            stderr = error.stderr or b""
-            lines = stderr.decode(errors="replace").strip().splitlines()
-            detail = lines[-1] if lines else f"exit status {error.returncode}"
-            raise PreprocessError(f"FFmpeg 프레임 추출 실패: {detail}", code="FRAME_EXTRACTION_FAILED") from None
+            if remaining <= 0:
+                raise PreprocessError(
+                    "영상 프레임 추출이 시간 초과되었습니다",
+                    code="FRAME_EXTRACTION_TIMEOUT",
+                )
 
-        count = sum(1 for _ in staged.glob("frame_*.jpg"))
-        if not count:
-            raise PreprocessError("영상에서 추출된 JPG가 없습니다", code="NO_EXTRACTED_FRAMES")
-        staged.rename(output_dir)
+            frames = _analyze_motion(
+                video_path,
+                work_dir,
+                timeout_seconds=remaining,
+            )
+            if len(frames) == 1:
+                selected = [frames[0][0]]
+            else:
+                duration = frames[-1][1] - frames[0][1]
+                target_count = min(len(frames), max(2, math.ceil(duration * fps)))
+                _, selected = _fit_motion_threshold(frames, target_count)
+
+            # 수식이 한쪽으로 길어져 FFmpeg의 파싱 한도를 넘지 않도록 묶음.
+            expressions = [f"eq(n,{frame_index})" for frame_index in selected]
+            while len(expressions) > 1:
+                expressions = [
+                    "(" + "+".join(expressions[index:index + 2]) + ")"
+                    for index in range(0, len(expressions), 2)
+                ]
+
+            filter_path = work_dir / "selection.filter"
+            filter_path.write_text(
+                f"select='{expressions[0]}'",
+                encoding="ascii",
+            )
+
+            command = [
+                "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
+                "-xerror", "-protocol_whitelist", "file",
+                "-format_whitelist", "mov,matroska",
+                "-i", str(video_path.resolve()),
+                "-map", "0:V:0",
+                "-/filter:v", str(filter_path.resolve()),
+                "-fps_mode", "vfr",
+                "-q:v", "2", "frame_%06d.jpg",
+            ]
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise PreprocessError(
+                    "영상 프레임 추출이 시간 초과되었습니다",
+                    code="FRAME_EXTRACTION_TIMEOUT",
+                )
+
+            try:
+                subprocess.run(
+                    command,
+                    cwd=staged,
+                    check=True,
+                    capture_output=True,
+                    timeout=remaining,
+                )
+            except FileNotFoundError:
+                raise PreprocessError(
+                    "FFmpeg가 설치되지 않았습니다",
+                    code="FFMPEG_NOT_FOUND",
+                ) from None
+            except subprocess.TimeoutExpired:
+                raise PreprocessError(
+                    "FFmpeg 프레임 추출이 시간 초과되었습니다",
+                    code="FRAME_EXTRACTION_TIMEOUT",
+                ) from None
+            except subprocess.CalledProcessError as error:
+                stderr = error.stderr or b""
+                lines = stderr.decode("utf-8", errors="replace").strip().splitlines()
+                detail = lines[-1] if lines else f"exit status {error.returncode}"
+                raise PreprocessError(
+                    f"FFmpeg 프레임 추출 실패: {detail}",
+                    code="FRAME_EXTRACTION_FAILED",
+                ) from None
+
+            count = sum(1 for _ in staged.glob("frame_*.jpg"))
+            if not count:
+                raise PreprocessError(
+                    "영상에서 추출된 JPG가 없습니다",
+                    code="NO_EXTRACTED_FRAMES",
+                )
+            if count != len(selected):
+                raise PreprocessError(
+                    f"선택한 프레임 {len(selected)}장 중 JPG {count}장만 생성되었습니다",
+                    code="FRAME_EXTRACTION_FAILED",
+                )
+
+            staged.rename(output_dir)
+
+    except OSError:
+        raise PreprocessError(
+            "전처리 작업 파일을 읽거나 저장하지 못했습니다"
+        ) from None
+
     return count
