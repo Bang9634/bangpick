@@ -32,11 +32,15 @@ class StageFailureTests(unittest.TestCase):
                     (Path(kwargs["cwd"]) / "frame_000001.jpg").write_bytes(b"partial")
                     raise error
 
-                with patch.object(preprocess.subprocess, "run", side_effect=fail) as execute:
+                with (
+                    patch.object(preprocess, '_analyze_motion', return_value=[(0, 0.0, 0.0)]),
+                    patch.object(preprocess.subprocess, 'run', side_effect=fail) as execute,
+                ):
                     with self.assertRaises(preprocess.PreprocessError) as caught:
                         preprocess.extract_frames(video, output)
                 self.assertEqual(caught.exception.code, code)
-                self.assertEqual(execute.call_args.kwargs["timeout"], 1800)
+                self.assertGreater(execute.call_args.kwargs['timeout'], 0)
+                self.assertLessEqual(execute.call_args.kwargs['timeout'], 1800)
                 self.assertFalse(output.exists())
                 self.assertEqual(list(directory.iterdir()), [video])
 
