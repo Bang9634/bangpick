@@ -236,6 +236,50 @@ def _select_motion_frames(
 
     return selected
 
+def _fit_motion_threshold(
+        frames: list[tuple[int, float, float]],
+        target_count: int,
+        *,
+        min_interval: float = 0.05,
+        max_interval: float = 0.5,
+    ) -> tuple[float, list[int]]:
+    """움직임 기준을 조정해 target_count에 맞는 프레임 번호를 선택함."""
+
+    if type(target_count) is not int or  target_count < 2:
+        raise PreprocessError(
+            "목표 사진 수는 2 이상의 정수여야 합니다.", code="INVALID_PREPROCESS_SETTINGS")
+    if not frames:
+        raise PreprocessError("분석할 프레임이 없습니다", code="NO_EXTRACTED_FRAMES")
+
+    lower = 1e-9
+    upper = sum(movement for _, _, movement in frames) + 1.0
+
+    best_threshold = upper
+    best_selected = _select_motion_frames(frames, best_threshold, min_interval=min_interval, max_interval=max_interval)
+    best_difference = abs(len(best_selected) - target_count)
+
+    for _ in range(42):
+        threshold = (lower + upper) / 2
+        selected = _select_motion_frames(frames, threshold, min_interval=min_interval, max_interval=max_interval)
+        difference = abs(len(selected) - target_count)
+
+        if (
+            difference < best_difference
+            or (
+                difference == best_difference
+                and threshold > best_threshold
+            )
+        ):
+            best_threshold = threshold
+            best_selected = selected
+            best_difference = difference
+
+        if len(selected) > target_count:
+            lower = threshold
+        else:
+            upper = threshold
+    return best_threshold, best_selected
+
 def extract_frames(video_path: Path, output_dir: Path, *, fps: int = 6) -> int:
     """영상에서 JPG를 추출 후, output_dir에 저장함"""
 
