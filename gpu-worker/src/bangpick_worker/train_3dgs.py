@@ -7,36 +7,53 @@ from tempfile import TemporaryDirectory, TemporaryFile
 
 
 class TrainingError(Exception):
-    """3DGS 학습 또는 PLY 내보내기 실패."""
+    """3DGS 학습 또는 PLY 내보내기 실패 사유와 오류 코드를 전달."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "TRAINING_FAILED",
+    ) -> None:
+        super().__init__(message)
+        self.code = code
 
 # Nerfstudio 명령 실행과 로그 처리
-def _run_nerfstudio(command: list[str], stage: str) -> None:
+def _run_nerfstudio(command: list[str], stage: str, *, timeout_seconds: float) -> None:
+
+    if timeout_seconds <= 0:
+        raise TrainingError("Nerfstudio 실행 제한 시간은 양수여야 합니다", code="INVALID_NERFSTUDIO_SETTINGS")
+
+    stage_codes = { "학습": "TRAINING", "PLY 내보내기": "EXPORT",}
+    stage_code = stage_codes.get(stage, "NERFSTUDIO")
+
     with TemporaryFile() as log:
         try:
-            subprocess.run(command, check=True, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+            subprocess.run(command, check=True, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, timeout=timeout_seconds)
 
         except FileNotFoundError:
-            raise TrainingError(f"Nerfstudio {stage} 명령을 실행할 수 없습니다") from None
-
+            raise TrainingError(f"Nerfstudio {stage} 실행파일을 실행할 수 없습니다", code="NERFSTUDIO_NOT_FOUND") from None
+        except subprocess.TimeoutExpired:
+            raise TrainingError(f"Nerfstudio {stage} 실행 시간 초과 (제한 {timeout_seconds:.1f}초)", code=f"{stage_code}_TIMEOUT") from None
         except subprocess.CalledProcessError as error:
             size = log.tell()
             log.seek(max(0, size - 8192))
             lines = log.read().decode("utf-8", errors="replace").strip().splitlines()
             detail = "\n".join(lines[-15:])
-            raise TrainingError(f"Nerfstudio {stage} 실패 (종료 코드 {error.returncode})\n{detail}") from None
+            raise TrainingError(f"Nerfstudio {stage} 실패" f"(종료 코드 {error.returncode})\n{detail}", code=f"{stage_code}_FAILED") from None
 
 # 내보낸 PLY가 가우시안 속성을 갖고 있는지 확인
 def _validate_gaussian_ply(path: Path) -> None:
     """Nerfstudio가 내보낸 PLY의 가우시안 속성과 데이터 크기를 확인"""
     if not path.is_file():
-        raise TrainingError("Nerfstudio가 PLY 파일을 생성하지 않았습니다")
+        raise TrainingError("Nerfstudio가 PLY 파일을 생성하지 않았습니다", code="PLY_NOT_FOUND")
 
     with path.open("rb") as file:
         header, end_marker, _ = file.read(16_384).partition(b"end_header\n")
     lines = header.splitlines()
 
     if not end_marker or lines[:2] != [b"ply", b"format binary_little_endian 1.0"]:
-        raise TrainingError("PLY 헤더가 올바르지 않습니다")
+        raise TrainingError("PLY 헤더가 올바르지 않습니다", code="INVALID_PLY_HEADER")
 
     vertex_count = next((line.split()[-1] for line in lines if line.startswith(b"element vertex ")), b"")
     properties = {line.removeprefix(b"property float ") for line in lines if line.startswith(b"property float ")}
@@ -45,12 +62,12 @@ def _validate_gaussian_ply(path: Path) -> None:
         b"scale_0", b"scale_1", b"scale_2", b"rot_0", b"rot_1", b"rot_2", b"rot_3",
     }
     if not vertex_count.isdigit() or int(vertex_count) == 0 or not required.issubset(properties):
-        raise TrainingError("PLY에 필요한 가우시안 데이터가 없습니다")
+        raise TrainingError("PLY에 필요한 가우시안 데이터가 없습니다", code="INVALID_GAUSSIAN_DATA")
 
     # Nerfstudio가 가우시안 속성값을 float32로 저장해기 때문에, flaot32로 저장
     expected_size = len(header) + len(end_marker) + int(vertex_count) * len(properties) * 4
     if path.stat().st_size != expected_size:
-        raise TrainingError("PLY 데이터 크기가 헤더에 기록된 가우시안 수와 맞지 않습니다")
+        raise TrainingError("PLY 데이터 크기가 헤더에 기록된 가우시안 수와 맞지 않습니다", code="PLY_SIZE_MISMATCH")
 
 # 학습 시작 전 검사
 def train_3dgs(
@@ -62,23 +79,23 @@ def train_3dgs(
 ) -> Path:
     """선택한 COLMAP 모델로 Splatfacto를 학습하고 room.ply 경로를 반환"""
     if max_iterations <= 0:
-        raise TrainingError("학습 스텝은 1 이상이어야 합니다")
+        raise TrainingError("학습 스텝은 1 이상이어야 합니다", code="INVALID_TRAINING_SETTINGS")
     
     if not images_dir.is_dir() or not any(path.is_file() for path in images_dir.glob("*.jpg")):
-        raise TrainingError("학습할 JPG가 있는 폴더를 찾을 수 없습니다")
+        raise TrainingError("학습할 JPG가 있는 폴더를 찾을 수 없습니다", code="TRAINING_IMAGES_NOT_FOUND")
     
     for filename in ("cameras.bin", "images.bin", "points3D.bin"):
         if not (colmap_model_dir / filename).is_file():
-            raise TrainingError(f"COLMAP 모델에 {filename} 파일이 없습니다")
+            raise TrainingError(f"COLMAP 모델에 {filename} 파일이 없습니다", code="COLMAP_MODEL_FILES_MISSING")
         
     if output_dir.exists():
-        raise TrainingError("3DGS 출력 폴더가 이미 존재합니다")
+        raise TrainingError("3DGS 출력 폴더가 이미 존재합니다", code="TRAINING_OUTPUT_EXISTS")
 
     trainer = shutil.which("ns-train")
     exporter = shutil.which("ns-export")
 
     if trainer is None or exporter is None:
-        raise TrainingError("PATH에서 ns-train과 ns-export를 찾을 수 있어야 합니다")
+        raise TrainingError("PATH에서 ns-train과 ns-export를 찾을 수 있어야 합니다", code="NERFSTUDIO_NOT_FOUND")
 
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     images_dir = images_dir.resolve()
@@ -106,11 +123,17 @@ def train_3dgs(
                 "--downscale-factor", "1",
             ],
             "학습",
+            timeout_seconds=3600,
         )
 
         config = run_dir / "config.yml"
-        if not config.is_file() or not any((run_dir / "nerfstudio_models").glob("step-*.ckpt")):
-            raise TrainingError("이번 학습의 설정 파일이나 체크포인트가 없습니다")
+        if not config.is_file():
+            raise TrainingError("이번 학습의 설정 파일이 없습니다.", code="TRAINING_CONFIG_NOT_FOUND")
+
+        if not any(
+            (run_dir / "nerfstudio_models").glob("step-*.ckpt")
+        ):
+            raise TrainingError("이번 학습의 체크포인트가 없습니다", code="TRAINING_CHECKPOINT_NOT_FOUND")
         _run_nerfstudio(
             [
                 exporter, "gaussian-splat",
@@ -119,6 +142,7 @@ def train_3dgs(
                 "--output-filename", "room.ply",
             ],
             "PLY 내보내기",
+            timeout_seconds=1800,
         )
         _validate_gaussian_ply(export_dir / "room.ply")
         export_dir.rename(output_dir)

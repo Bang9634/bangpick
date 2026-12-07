@@ -2,11 +2,13 @@
 
 from contextlib import contextmanager
 from datetime import datetime
-import os
 from pathlib import Path
-import subprocess
-
 from .transfers import TransferError, Transfers
+
+import os
+import subprocess
+import signal
+
 
 HEARTBEAT_INTERVAL_SECONDS = 60
 
@@ -62,14 +64,47 @@ def local_processing_slot(work_dir: Path):
 
 
 def _stop_process(process: subprocess.Popen) -> None:
-    if process.poll() is not None:
+    """처리 명령과 하위 프로세스를 종료하고 직접 실행한 프로세스를 회수함."""
+
+    if os.name == "nt":
+        if process.poll() is not None:
+            return
+
+        # Windows에서는 해당 PID와 그 아래의 프로세스를 함께 종료함.
+        result = subprocess.run(
+            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=15,
+            check=False,
+        )
+
+        if result.returncode != 0 and process.poll() is None:
+            raise TransferError("처리 프로세스와 하위 프로세스를 종료하지 못했습니다")
+
+        process.wait(timeout=5)
         return
-    process.terminate()
+
+    # 별도 세션으로 실행했으므로 그룹 ID는 처리 명령의 PID와 같음.
+    process_group = process.pid
+
+    try:
+        os.killpg(process_group, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+
     try:
         process.wait(timeout=5)
     except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
+        pass
+
+    # 부모가 먼저 종료됐어도 같은 그룹에 남은 하위 프로세스를 종료함.
+    try:
+        os.killpg(process_group, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+    process.wait(timeout=5)
 
 
 def _job_directory(job_id: str, work_dir: Path, command: list[str], heartbeat_interval: float) -> Path:
@@ -116,17 +151,26 @@ def supervise_in_slot(job_id: str, lease: str, work_dir: Path, command: list[str
         environment["BANGPICK_INPUT_VIDEO"] = str(input_video.resolve())
         environment["BANGPICK_OUTPUT_PLY"] = str(output_ply.resolve())
     try:
-        process = subprocess.Popen(command, cwd=job_dir, env=environment)
+        process_options = {}
+        if os.name == "nt":
+            process_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            process_options["start_new_session"] = True
+        process = subprocess.Popen(command, cwd=job_dir, env=environment, **process_options)
     except OSError:
         raise ProcessStartError("Could not start the processing command") from None
     try:
         while True:
             try:
-                return process.wait(timeout=heartbeat_interval)
+                result = process.wait(timeout=heartbeat_interval)
+                break
             except subprocess.TimeoutExpired:
                 if process.poll() is not None:
-                    return process.returncode
+                    result = process.returncode
+                    break
                 renew_lease(transfers, job_id, lease)
     except BaseException:
         _stop_process(process)
         raise
+    _stop_process(process)
+    return result
