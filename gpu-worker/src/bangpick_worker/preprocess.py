@@ -3,8 +3,9 @@
 # 추후에 OCI 저장소에 바로 업로드하는 구조로 변경 필요
 
 from pathlib import Path
-import subprocess
-from tempfile import TemporaryDirectory
+import subprocess, re, time, math, cv2
+import numpy as np
+from tempfile import TemporaryDirectory, TemporaryFile
 
 
 class PreprocessError(Exception):
@@ -18,6 +19,222 @@ class PreprocessError(Exception):
     ) -> None:
         super().__init__(message)
         self.code = code
+
+def _analyze_motion(video_path: Path, work_dir: Path, *, timeout_seconds: float = 1800) -> list[tuple[int, float, float]]:
+    """영상에서 움직임을 분석하고, 각 프레임의 움직임 크기를 반환함."""
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise PreprocessError("분석 제한 시간은 양수여야 합니다", code="INVALID_PREPROCESS_SETTINGS")
+
+    deadline = time.monotonic() + timeout_seconds
+
+    video_filter = (
+        "scale=w='if(gte(iw,ih),320,-2)'"
+        ":h='if(gte(iw,ih),-2,320)',"
+        "format=gray,showinfo"
+    )
+
+    command = [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel", "info",
+        "-xerror",
+        "-protocol_whitelist", "file",
+        "-format_whitelist", "mov,matroska",
+        "-i", str(video_path.resolve()),
+        "-map", "0:V:0",
+        "-vf", video_filter,
+        "-fps_mode", "passthrough",
+        "-f", "rawvideo",
+        "-pix_fmt", "gray",
+        "pipe:1",
+    ]
+
+    with (
+        TemporaryFile(dir=work_dir) as pixels,
+        TemporaryFile(dir=work_dir) as log,
+    ):
+        try:
+            subprocess.run(
+                command,
+                stdout=pixels,
+                stderr=log,
+                stdin=subprocess.DEVNULL,
+                check=True,
+                timeout=timeout_seconds,
+            )
+        except FileNotFoundError:
+            raise PreprocessError(
+                "FFmpeg가 설치되지 않았습니다",
+                code="FFMPEG_NOT_FOUND",
+            ) from None
+        except subprocess.TimeoutExpired:
+            raise PreprocessError(
+                "영상 움직임 분석이 시간 초과되었습니다",
+                code="FRAME_EXTRACTION_TIMEOUT",
+            ) from None
+        except subprocess.CalledProcessError as error:
+            log.seek(0)
+            lines = log.read().decode(
+                "utf-8",
+                errors="replace",
+            ).strip().splitlines()
+
+            detail = lines[-1] if lines else f"exit status {error.returncode}"
+
+            raise PreprocessError(
+                f"분석용 프레임 추출 실패: {detail}",
+                code="FRAME_EXTRACTION_FAILED",
+            ) from None
+
+        log.seek(0)
+        pattern = re.compile(
+            rb"\bn:\s*(\d+).*?\bpts_time:([+\-\d.eE]+)"
+            rb".*?\bs:(\d+)x(\d+)"
+        )
+        frame_info = pattern.findall(log.read())
+
+        if not frame_info:
+            raise PreprocessError(
+                "분석할 프레임이 없습니다",
+                code="NO_EXTRACTED_FRAMES",
+            )
+
+        pixels.seek(0)
+        result = []
+        previous_gray = None
+        previous_shape = None
+
+        for number, pts, width, height in frame_info:
+            if time.monotonic() >= deadline:
+                raise PreprocessError(
+                    "영상 움직임 분석이 시간 초과되었습니다",
+                    code="FRAME_EXTRACTION_TIMEOUT",
+                )
+
+            frame_index = int(number)
+            timestamp = float(pts)
+            shape = (int(height), int(width))
+            frame_bytes = shape[0] * shape[1]
+
+            if frame_index != len(result) or not math.isfinite(timestamp):
+                raise PreprocessError("원본 프레임 정보를 읽을 수 없습니다")
+
+            if previous_shape is not None and shape != previous_shape:
+                raise PreprocessError("분석 도중 영상 크기가 변경되었습니다")
+
+            raw = pixels.read(frame_bytes)
+
+            if len(raw) != frame_bytes:
+                raise PreprocessError("분석용 프레임 데이터가 불완전합니다")
+
+            gray = np.frombuffer(
+                raw,
+                dtype=np.uint8,
+            ).reshape(shape)
+
+            movement = 0.0
+
+            if previous_gray is not None:
+                if timestamp < result[-1][1]:
+                    raise PreprocessError("프레임 시각의 순서가 올바르지 않습니다")
+
+                try:
+                    flow = cv2.calcOpticalFlowFarneback(
+                        previous_gray,
+                        gray,
+                        None,
+                        pyr_scale=0.5,
+                        levels=3,
+                        winsize=15,
+                        iterations=3,
+                        poly_n=5,
+                        poly_sigma=1.2,
+                        flags=0,
+                    )
+
+                    movement = float(
+                        np.median(np.linalg.norm(flow, axis=2))
+                    )
+                except cv2.error:
+                    raise PreprocessError(
+                        "프레임 사이의 움직임을 계산하지 못했습니다"
+                    ) from None
+
+                if not math.isfinite(movement):
+                    raise PreprocessError("움직임 계산 결과가 올바르지 않습니다")
+
+            result.append((frame_index, timestamp, movement))
+            previous_gray = gray
+            previous_shape = shape
+
+        if pixels.read(1):
+            raise PreprocessError("프레임 목록과 분석 데이터가 일치하지 않습니다")
+
+    return result
+
+def _select_motion_frames(
+    frames: list[tuple[int, float, float]],
+    movement_threshold: float,
+    *,
+    min_interval: float = 0.05,
+    max_interval: float = 0.5,
+) -> list[int]:
+    """움직임을 누적해 JPG로 저장할 원본 프레임 번호를 선택함.
+
+    frames의 각 항목은 다음 순서임.
+    (원본 프레임 번호, 원본 촬영 시각(초), 직전 원본 프레임과의 움직임)
+
+    움직임은 픽셀 변위 크기의 중앙값이며 실제 이동 거리가 아님.
+    최소 간격으로 과도한 연속 선택을 제한하고, 최대 간격으로 장시간 프레임이 선택되지 않는 것을 방지함.
+    """
+    if not math.isfinite(movement_threshold) or movement_threshold <= 0:
+        raise PreprocessError(
+            "움직임 기준은 양수여야 합니다",
+            code="INVALID_PREPROCESS_SETTINGS",
+        )
+
+    if (
+        not math.isfinite(min_interval)
+        or not math.isfinite(max_interval)
+        or not 0 <= min_interval <= max_interval
+        or max_interval <= 0
+    ):
+        raise PreprocessError(
+            "프레임 선택 간격이 올바르지 않습니다",
+            code="INVALID_PREPROCESS_SETTINGS",
+        )
+
+    if not frames:
+        return []
+
+    # 첫 프레임을 선택하고, 이후 움직임을 누적함.
+    selected = [frames[0][0]]
+    last_selected_time = frames[0][1]
+    accumulated_movement = 0.0
+
+    for frame_index, timestamp, movement in frames[1:]:
+        accumulated_movement += movement
+        elapsed = timestamp - last_selected_time
+
+        enough_movement = accumulated_movement >= movement_threshold
+
+        # 촬영 시각 계산의 작은 부동소수점 오차를 허용함.
+        enough_time = elapsed + 1e-9 >= min_interval
+        interval_limit_reached = elapsed + 1e-9 >= max_interval
+
+        if (enough_movement and enough_time) or interval_limit_reached:
+            selected.append(frame_index)
+            last_selected_time = timestamp
+            accumulated_movement = 0.0
+
+    # 마지막 프레임은 최소 간격과 관계없이 보존함.
+    last_frame_index = frames[-1][0]
+
+    if selected[-1] != last_frame_index:
+        selected.append(last_frame_index)
+
+    return selected
 
 def extract_frames(video_path: Path, output_dir: Path, *, fps: int = 6) -> int:
     """영상에서 JPG를 추출 후, output_dir에 저장함"""
