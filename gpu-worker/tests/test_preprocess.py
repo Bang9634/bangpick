@@ -13,6 +13,61 @@ import cv2
 from bangpick_worker import preprocess as p
 
 
+class FfmpegVersionTests(unittest.TestCase):
+    def test_accepts_minimum_current_and_packaged_release_versions(self):
+        for text in (
+            'ffmpeg version 7.0 Copyright',
+            'ffmpeg version n7.1.1 Copyright',
+            'ffmpeg version 9.0.2-essentials_build Copyright',
+        ):
+            with self.subTest(text=text), patch.object(
+                p.subprocess, 'run',
+                return_value=subprocess.CompletedProcess([], 0, stdout=text),
+            ) as execute:
+                p._check_ffmpeg_version()
+                self.assertEqual(execute.call_args.args[0], ['ffmpeg', '-version'])
+                self.assertEqual(execute.call_args.kwargs['timeout'], 10)
+
+    def test_rejects_old_and_unknown_versions(self):
+        for text in ('ffmpeg version 4.4.2', 'ffmpeg version 6.1.3',
+                     'ffmpeg version N-123456-gabcdef', ''):
+            with self.subTest(text=text), patch.object(
+                p.subprocess, 'run',
+                return_value=subprocess.CompletedProcess([], 0, stdout=text),
+            ):
+                with self.assertRaises(p.PreprocessError) as caught:
+                    p._check_ffmpeg_version()
+                self.assertEqual(caught.exception.code, 'INVALID_PREPROCESS_SETTINGS')
+                self.assertIn('7.0', str(caught.exception))
+
+    def test_missing_executable_timeout_and_failed_query_keep_error_codes(self):
+        for error, code in (
+            (FileNotFoundError(), 'FFMPEG_NOT_FOUND'),
+            (subprocess.TimeoutExpired('ffmpeg', 10), 'FRAME_EXTRACTION_TIMEOUT'),
+            (subprocess.CalledProcessError(1, 'ffmpeg'), 'FRAME_EXTRACTION_FAILED'),
+        ):
+            with self.subTest(code=code), patch.object(p.subprocess, 'run', side_effect=error):
+                with self.assertRaises(p.PreprocessError) as caught:
+                    p._check_ffmpeg_version()
+                self.assertEqual(caught.exception.code, code)
+
+    def test_old_version_stops_before_analysis_or_work_directory_creation(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            video = root / 'input.mp4'
+            video.write_bytes(b'video')
+            output = root / 'new-parent' / 'images'
+            with patch.object(
+                p.subprocess, 'run',
+                return_value=subprocess.CompletedProcess([], 0, stdout='ffmpeg version 6.1'),
+            ) as execute, patch.object(p, '_analyze_motion') as analyze:
+                with self.assertRaises(p.PreprocessError) as caught:
+                    p.extract_frames(video, output)
+                self.assertEqual(caught.exception.code, 'INVALID_PREPROCESS_SETTINGS')
+                analyze.assert_not_called()
+                self.assertEqual(execute.call_count, 1)
+                self.assertFalse(output.parent.exists())
+
 class MotionSelectionTests(unittest.TestCase):
     def test_fast_motion_selects_more_frames_than_slow_motion(self):
         frames = [
@@ -66,6 +121,9 @@ class ExtractFramesTests(unittest.TestCase):
         self.video.write_bytes(b'video')
         self.output = self.root / 'images'
         self.frames = [(index, index / 10, float(index > 0)) for index in range(6)]
+        version_check = patch.object(p, '_check_ffmpeg_version')
+        version_check.start()
+        self.addCleanup(version_check.stop)
 
     def assert_clean_failure(self, code, action):
         with self.assertRaises(p.PreprocessError) as caught:

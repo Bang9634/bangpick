@@ -33,6 +33,7 @@ class StageFailureTests(unittest.TestCase):
                     raise error
 
                 with (
+                    patch.object(preprocess, '_check_ffmpeg_version'),
                     patch.object(preprocess, '_analyze_motion', return_value=[(0, 0.0, 0.0)]),
                     patch.object(preprocess.subprocess, 'run', side_effect=fail) as execute,
                 ):

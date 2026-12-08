@@ -20,6 +20,52 @@ class PreprocessError(Exception):
         super().__init__(message)
         self.code = code
 
+def _check_ffmpeg_version() -> None:
+    """필터 파일 읽기 문법을 지원하는 FFmpeg 7.0 이상인지 확인함."""
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-version"],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            timeout=10,
+        )
+    except FileNotFoundError:
+        raise PreprocessError(
+            "FFmpeg가 설치되지 않았습니다",
+            code="FFMPEG_NOT_FOUND",
+        ) from None
+    except subprocess.TimeoutExpired:
+        raise PreprocessError(
+            "FFmpeg 버전 확인이 시간 초과되었습니다",
+            code="FRAME_EXTRACTION_TIMEOUT",
+        ) from None
+    except subprocess.CalledProcessError:
+        raise PreprocessError(
+            "FFmpeg 버전을 확인하지 못했습니다",
+            code="FRAME_EXTRACTION_FAILED",
+        ) from None
+
+    version = re.search(
+        r"^ffmpeg version n?(\d+)\.(\d+)(?=[.\s-]|$)",
+        result.stdout,
+        flags=re.MULTILINE,
+    )
+    if version is None:
+        raise PreprocessError(
+            "FFmpeg 버전을 판별할 수 없습니다. 버전이 명시된 FFmpeg 7.0 이상을 사용하세요",
+            code="INVALID_PREPROCESS_SETTINGS",
+        )
+    if int(version.group(1)) < 7:
+        raise PreprocessError(
+            f"동적 추출에는 FFmpeg 7.0 이상이 필요합니다 "
+            f"(현재 {version.group(1)}.{version.group(2)})",
+            code="INVALID_PREPROCESS_SETTINGS",
+        )
+
 def _analyze_motion(video_path: Path, work_dir: Path, *, timeout_seconds: float = 1800) -> list[tuple[int, float, float]]:
     """영상에서 움직임을 분석하고, 각 프레임의 움직임 크기를 반환함."""
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
@@ -286,6 +332,7 @@ def extract_frames(video_path: Path, output_dir: Path, *, fps: int = 9) -> int:
         )
 
     deadline = time.monotonic() + 1800
+    _check_ffmpeg_version()
 
     try:
         output_dir.parent.mkdir(parents=True, exist_ok=True)
