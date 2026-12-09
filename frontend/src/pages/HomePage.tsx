@@ -1,3 +1,5 @@
+import { Link } from 'react-router'
+import { buttonVariants } from '@/components/ui/button'
 import { AccountControls } from '@/auth/AccountControls'
 import { useAccount } from '@/auth/useAccount'
 
@@ -13,6 +15,7 @@ export function HomePage() {
         3D Gaussian Splatting 기반 가상 부동산 투어 프로젝트입니다.
       </p>
       <div className="flex flex-wrap items-center gap-3">
+        <Link className={buttonVariants()} to="/map">지도에서 매물 보기</Link>
         <AccountControls session={session} />
       </div>
     </main>
