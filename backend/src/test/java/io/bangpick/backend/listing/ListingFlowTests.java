@@ -1,0 +1,393 @@
+package io.bangpick.backend.listing;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+import com.oracle.bmc.objectstorage.ObjectStorageClient;
+import io.bangpick.backend.auth.TestSessions;
+import io.bangpick.backend.media.TestMediaStorage;
+import java.math.BigDecimal;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@SpringBootTest(properties = {
+        "bangpick.auth.enabled=true",
+        "bangpick.auth.web-origin=http://localhost:8088",
+        "bangpick.auth.google-client-id=test-client",
+        "bangpick.auth.google-client-secret=test-secret",
+        "bangpick.media.enabled=true",
+        "bangpick.media.worker-token=" + ListingFlowTests.WORKER_TOKEN,
+        "spring.datasource.url=jdbc:h2:mem:listings;MODE=MySQL;DB_CLOSE_DELAY=-1",
+        "spring.datasource.username=sa", "spring.datasource.password="
+})
+@AutoConfigureMockMvc
+@Import(TestMediaStorage.Config.class)
+class ListingFlowTests {
+    static final String WORKER_TOKEN = "example-worker-token-for-listing-tests";
+    /** 서울 시청 부근. 근사 좌표는 0.01° 칸 중심인 37.565, 126.975다. */
+    static final Map<String, Object> COMPLETE_FIELDS = Map.of(
+            "address", "서울특별시 중구 세종대로 110 101호", "regionName", "서울 중구 태평로1가",
+            "latitude", 37.566535, "longitude", 126.977969, "depositWon", 10_000_000, "monthlyRentWon", 600_000,
+            "areaM2", 23.5, "roomType", "ONE_ROOM", "description", "남향 원룸");
+
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired TestMediaStorage storage;
+    @MockitoBean ObjectStorageClient ociClient;
+    private final ObjectMapper json = new ObjectMapper();
+
+    @AfterEach
+    void resetStorageHook() {
+        storage.afterGrant(() -> {});
+    }
+
+    @Test
+    void ownerPublishesAnApprovedTourAndVisitorsSeeOnlyApproximateLocation() throws Exception {
+        var owner = session(member("USER"));
+        String listing = createListing(owner, "  시청역 원룸 ");
+        JsonNode created = call(200, get("/api/listings/" + listing), owner);
+        assertThat(created.path("status").asString()).isEqualTo("DRAFT");
+        assertThat(created.path("title").asString()).isEqualTo("시청역 원룸");
+
+        JsonNode edited = call(200, patch("/api/listings/" + listing).with(csrf()), owner, COMPLETE_FIELDS);
+        assertThat(edited.path("address").asString()).startsWith("서울특별시");
+        assertThat(edited.path("approxLatitude").isMissingNode()).isTrue();
+
+        String job = finishJob(owner, listing);
+        JsonNode tours = call(200, get("/api/listings/" + listing + "/tours"), owner);
+        assertThat(tours).hasSize(1);
+        String tour = tours.get(0).path("tourId").asString();
+        assertThat(tours.get(0).path("jobId").asString()).isEqualTo(job);
+        assertThat(tours.get(0).path("reviewStatus").asString()).isEqualTo("PENDING");
+        JsonNode jobs = call(200, get("/api/listings/" + listing + "/jobs"), owner);
+        assertThat(jobs.get(0).path("status").asString()).isEqualTo("RESULT_READY");
+
+        call(409, post("/api/listings/" + listing + "/publish").with(csrf()), owner, Map.of("tourId", tour));
+        JsonNode approved = call(200, post("/api/listings/" + listing + "/tours/" + tour + "/approve").with(csrf()), owner);
+        assertThat(approved.path("reviewStatus").asString()).isEqualTo("APPROVED");
+        String approvedAt = approved.path("approvedAt").asString();
+        // 중복 승인은 원본 보관 기한의 기준 시각을 바꾸지 않는다.
+        assertThat(call(200, post("/api/listings/" + listing + "/tours/" + tour + "/approve").with(csrf()), owner)
+                .path("approvedAt").asString()).isEqualTo(approvedAt);
+
+        JsonNode published = call(200, post("/api/listings/" + listing + "/publish").with(csrf()), owner,
+                Map.of("tourId", tour));
+        assertThat(published.path("status").asString()).isEqualTo("PUBLISHED");
+        assertThat(published.path("publishedTourId").asString()).isEqualTo(tour);
+        // 공개 중인 버전은 반려할 수 없다.
+        call(409, post("/api/listings/" + listing + "/tours/" + tour + "/reject").with(csrf()), owner);
+
+        var area = mvc.perform(get("/api/public/listings").contextPath("/api")
+                .param("bbox", "126.97,37.56,126.98,37.57")).andReturn().getResponse();
+        assertThat(area.getStatus()).isEqualTo(200);
+        assertThat(area.getHeader("Cache-Control")).isEqualTo("no-store");
+        JsonNode found = json.readTree(area.getContentAsString()).get(0);
+        assertThat(found.path("listingId").asString()).isEqualTo(listing);
+        assertThat(found.path("approxLatitude").decimalValue()).isEqualByComparingTo("37.565");
+        assertThat(found.path("approxLongitude").decimalValue()).isEqualByComparingTo("126.975");
+        for (String hidden : new String[] {"address", "latitude", "longitude", "ownerId", "jobId", "publishedTourId"}) {
+            assertThat(found.has(hidden)).as(hidden).isFalse();
+        }
+        JsonNode detail = call(200, get("/api/public/listings/" + listing), null);
+        assertThat(detail.path("description").asString()).isEqualTo("남향 원룸");
+        assertThat(detail.has("address")).isFalse();
+
+        // 방문자 투어는 세션·CSRF 없이 공개 버전의 결과 파일 읽기 권한만 받는다.
+        JsonNode opened = call(200, post("/api/public/listings/" + listing + "/tour"), null);
+        assertThat(opened.path("tourId").asString()).isEqualTo(tour);
+        assertThat(opened.path("transfer").path("method").asString()).isEqualTo("GET");
+        var permission = storage.permission(opened.path("transfer").path("url").asString());
+        assertThat(permission.access()).isEqualTo("READ");
+        assertThat(permission.key()).startsWith("outputs/" + job + "/");
+
+        call(200, post("/api/listings/" + listing + "/unpublish").with(csrf()), owner);
+        call(404, post("/api/public/listings/" + listing + "/tour"), null);
+        call(404, get("/api/public/listings/" + listing), null);
+        // 공개 해제 후에는 반려할 수 있고, 반려는 최종 상태다.
+        call(200, post("/api/listings/" + listing + "/tours/" + tour + "/reject").with(csrf()), owner);
+        call(409, post("/api/listings/" + listing + "/tours/" + tour + "/approve").with(csrf()), owner);
+        assertThat(jdbc.queryForObject("SELECT approved_at FROM listing_tours WHERE id = ?", Long.class, tour))
+                .isNotNull();
+    }
+
+    @Test
+    void anotherMemberCannotReadChangeOrUploadToTheListing() throws Exception {
+        var alice = session(member("USER"));
+        var bob = session(member("USER"));
+        String aliceListing = createListing(alice, "앨리스 매물");
+        String bobListing = createListing(bob, "밥 매물");
+        call(200, patch("/api/listings/" + aliceListing).with(csrf()), alice, COMPLETE_FIELDS);
+        String aliceTour = jdbc.queryForObject("SELECT id FROM listing_tours WHERE job_id = ?", String.class,
+                finishJob(alice, aliceListing));
+
+        call(404, get("/api/listings/" + aliceListing), bob);
+        call(404, patch("/api/listings/" + aliceListing).with(csrf()), bob, Map.of("title", "탈취"));
+        call(404, get("/api/listings/" + aliceListing + "/tours"), bob);
+        call(404, get("/api/listings/" + aliceListing + "/jobs"), bob);
+        call(404, post("/api/listings/" + aliceListing + "/tours/" + aliceTour + "/approve").with(csrf()), bob);
+        // 자기 매물 경로에 남의 투어 ID를 넣어도 찾지 못한다.
+        call(404, post("/api/listings/" + bobListing + "/tours/" + aliceTour + "/approve").with(csrf()), bob);
+        call(409, post("/api/listings/" + bobListing + "/publish").with(csrf()), bob, Map.of("tourId", aliceTour));
+        call(404, post("/api/media/jobs").with(csrf()), bob,
+                Map.of("contentType", "video/mp4", "sizeBytes", 10, "listingId", aliceListing));
+        assertThat(call(200, get("/api/listings/mine"), bob)).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT review_status FROM listing_tours WHERE id = ?", String.class, aliceTour))
+                .isEqualTo("PENDING");
+
+        call(401, get("/api/listings/mine"), null);
+        // 세션 없는 상태 변경 요청은 CSRF 검사가 먼저 실패한다.
+        call(403, post("/api/listings"), null, Map.of("title", "익명"));
+    }
+
+    @Test
+    void adminHidesAListingAndOnlyAnAdminRestoresIt() throws Exception {
+        var owner = session(member("USER"));
+        var admin = session(member("ADMIN"));
+        String listing = createListing(owner, "숨길 매물");
+        call(200, patch("/api/listings/" + listing).with(csrf()), owner, COMPLETE_FIELDS);
+        String tour = jdbc.queryForObject("SELECT id FROM listing_tours WHERE job_id = ?", String.class,
+                finishJob(owner, listing));
+        call(200, post("/api/listings/" + listing + "/tours/" + tour + "/approve").with(csrf()), owner);
+        call(200, post("/api/listings/" + listing + "/publish").with(csrf()), owner, Map.of("tourId", tour));
+
+        call(403, post("/api/admin/listings/" + listing + "/hide").with(csrf()), owner);
+        JsonNode hidden = call(200, post("/api/admin/listings/" + listing + "/hide").with(csrf()), admin);
+        assertThat(hidden.path("status").asString()).isEqualTo("HIDDEN");
+        assertThat(hidden.has("address")).isFalse();
+        call(200, post("/api/admin/listings/" + listing + "/hide").with(csrf()), admin);
+        call(404, post("/api/admin/listings/" + UUID.randomUUID() + "/hide").with(csrf()), admin);
+        call(404, get("/api/public/listings/" + listing), null);
+        call(404, post("/api/public/listings/" + listing + "/tour"), null);
+
+        call(409, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("title", "다시"));
+        call(409, post("/api/listings/" + listing + "/publish").with(csrf()), owner, Map.of("tourId", tour));
+        call(409, post("/api/listings/" + listing + "/unpublish").with(csrf()), owner);
+        call(409, post("/api/listings/" + listing + "/tours/" + tour + "/reject").with(csrf()), owner);
+        call(409, post("/api/media/jobs").with(csrf()), owner,
+                Map.of("contentType", "video/mp4", "sizeBytes", 10, "listingId", listing));
+        assertThat(call(200, get("/api/listings/" + listing), owner).path("publishedTourId").isNull()).isTrue();
+
+        call(409, post("/api/admin/listings/" + createListing(owner, "숨기지 않은 매물") + "/unhide").with(csrf()), admin);
+        assertThat(call(200, post("/api/admin/listings/" + listing + "/unhide").with(csrf()), admin)
+                .path("status").asString()).isEqualTo("DRAFT");
+    }
+
+    @Test
+    void mapAreaUsesOnlyTheApproximateGridCell() throws Exception {
+        var owner = session(member("USER"));
+        // 같은 0.01° 칸(37.25~37.26, 127.25~127.26) 안의 서로 다른 정확한 좌표.
+        String north = publishedListing(owner, 37.259, 127.251);
+        String south = publishedListing(owner, 37.251, 127.259);
+
+        JsonNode cell = call(200, get("/api/public/listings").param("bbox", "127.254,37.254,127.256,37.256"), null);
+        assertThat(cell).extracting(node -> node.path("listingId").asString()).contains(north, south);
+        // 정확한 좌표만 포함하고 칸 중심은 포함하지 않는 범위에서는 어느 매물도 나오지 않는다.
+        JsonNode exactOnly = call(200, get("/api/public/listings").param("bbox", "127.2585,37.2505,127.2595,37.2515"), null);
+        assertThat(exactOnly).extracting(node -> node.path("listingId").asString()).doesNotContain(north, south);
+
+        call(400, get("/api/public/listings"), null);
+        call(400, get("/api/public/listings").param("bbox", "1,2,3"), null);
+        call(400, get("/api/public/listings").param("bbox", "a,b,c,d"), null);
+        call(400, get("/api/public/listings").param("bbox", "127.3,37.2,127.2,37.3"), null);
+        call(400, get("/api/public/listings").param("bbox", "-181,0,0,1"), null);
+        // 지수 표기는 SQL 파라미터 변환 때 거대한 문자열을 만들 수 있어 거부한다.
+        call(400, get("/api/public/listings").param("bbox", "0,0,1e-500000000,1"), null);
+        call(400, get("/api/public/listings").param("bbox", "0e500000000,0,1,1"), null);
+    }
+
+    @Test
+    void approximateCoordinatesUseTheCellCenterForNegativeValues() {
+        assertThat(Listings.approximate(new BigDecimal("-37.1234"), 90)).isEqualByComparingTo("-37.125");
+        assertThat(Listings.approximate(new BigDecimal("37.1299"), 90)).isEqualByComparingTo("37.125");
+        assertThat(Listings.approximate(new BigDecimal("37.13"), 90)).isEqualByComparingTo("37.135");
+        // 경계값은 마지막 칸에 넣어 방문자 bbox 허용 범위를 벗어나지 않게 한다.
+        assertThat(Listings.approximate(new BigDecimal("90"), 90)).isEqualByComparingTo("89.995");
+        assertThat(Listings.approximate(new BigDecimal("180"), 180)).isEqualByComparingTo("179.995");
+        assertThat(Listings.approximate(new BigDecimal("-90"), 90)).isEqualByComparingTo("-89.995");
+    }
+
+    @Test
+    void patchRejectsUnknownOrImmutableFieldsAndKeepsPublishedFields() throws Exception {
+        var owner = session(member("USER"));
+        String listing = createListing(owner, "검증 매물");
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("status", "PUBLISHED"));
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("ownerId", UUID.randomUUID()));
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("latitude", 37.5));
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("latitude", 91, "longitude", 0));
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("depositWon", -1));
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("depositWon", 1.5));
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("roomType", "CASTLE"));
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("title", " "));
+        call(400, post("/api/listings").with(csrf()), owner, Map.of());
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("roomType", Map.of()));
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("roomType", java.util.List.of()));
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, "{\"areaM2\": 1e500}");
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, "{\"latitude\": 1e500, \"longitude\": 0}");
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("title", "가".repeat(101)));
+        // 앞뒤 공백을 뺀 길이로 검사한다.
+        call(200, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("title", " " + "가".repeat(100) + " "));
+        // 필수 정보가 비어 있으면 승인된 투어가 있어도 공개할 수 없다.
+        String tour = jdbc.queryForObject("SELECT id FROM listing_tours WHERE job_id = ?", String.class,
+                finishJob(owner, listing));
+        call(200, post("/api/listings/" + listing + "/tours/" + tour + "/approve").with(csrf()), owner);
+        call(409, post("/api/listings/" + listing + "/publish").with(csrf()), owner, Map.of("tourId", tour));
+
+        String published = publishedListing(owner, 37.5, 127.0);
+        Map<String, Object> clearAddress = new java.util.HashMap<>();
+        clearAddress.put("address", null);
+        call(409, patch("/api/listings/" + published).with(csrf()), owner, clearAddress);
+        // 공개 중인 매물도 필수 필드를 유지하면 수정할 수 있고, 근사 좌표가 함께 바뀐다.
+        call(200, patch("/api/listings/" + published).with(csrf()), owner, Map.of("latitude", 37.512, "longitude", 127.0));
+        assertThat(jdbc.queryForObject("SELECT approx_latitude FROM listings WHERE id = ?", BigDecimal.class, published))
+                .isEqualByComparingTo("37.515");
+    }
+
+    @Test
+    void visitorTourIsRevokedWhenTheListingIsHiddenDuringIssuance() throws Exception {
+        var owner = session(member("USER"));
+        String listing = publishedListing(owner, 37.4, 127.1);
+        // 읽기 URL을 발급한 직후 관리자의 숨김이 커밋된 상황을 재현한다.
+        storage.afterGrant(() -> jdbc.update(
+                "UPDATE listings SET status = 'HIDDEN', published_tour_id = NULL WHERE id = ?", listing));
+        var response = mvc.perform(post("/api/public/listings/" + listing + "/tour").contextPath("/api"))
+                .andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(404);
+        assertThat(response.getContentAsString()).doesNotContain("storage.example.test");
+        String job = jdbc.queryForObject("SELECT job_id FROM listing_tours WHERE listing_id = ?", String.class, listing);
+        assertThat(storage.hasGrant("outputs/" + job + "/", "READ")).isFalse();
+    }
+
+    @Test
+    void completingTheSameResultTwiceCreatesOneTour() throws Exception {
+        var owner = session(member("USER"));
+        String listing = createListing(owner, "중복 완료");
+        String job = finishJob(owner, listing);
+        String lease = jdbc.queryForObject("SELECT lease_id FROM media_jobs WHERE id = ?", String.class, job);
+        worker(200, "/api/internal/media/jobs/" + job + "/result-complete", Map.of("leaseId", lease));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM listing_tours WHERE job_id = ?", Integer.class, job))
+                .isOne();
+    }
+
+    @Test
+    void publishedListingSwitchesVersionsAndHiddenListingsKeepProcessing() throws Exception {
+        var owner = session(member("USER"));
+        var admin = session(member("ADMIN"));
+        String listing = publishedListing(owner, 37.3, 127.3);
+        String first = jdbc.queryForObject("SELECT published_tour_id FROM listings WHERE id = ?", String.class, listing);
+        String second = jdbc.queryForObject("SELECT id FROM listing_tours WHERE job_id = ?", String.class,
+                finishJob(owner, listing));
+        call(200, post("/api/listings/" + listing + "/tours/" + second + "/approve").with(csrf()), owner);
+        assertThat(call(200, post("/api/listings/" + listing + "/publish").with(csrf()), owner, Map.of("tourId", second))
+                .path("publishedTourId").asString()).isEqualTo(second);
+        // 공개 버전이 바뀌면 이전 버전은 반려할 수 있다.
+        assertThat(call(200, post("/api/listings/" + listing + "/tours/" + first + "/reject").with(csrf()), owner)
+                .path("published").asBoolean()).isFalse();
+        assertThat(call(200, post("/api/public/listings/" + listing + "/tour"), null).path("tourId").asString())
+                .isEqualTo(second);
+
+        // 업로드한 뒤 숨겨져도 진행 중인 작업은 끝나고 투어 버전이 생긴다.
+        JsonNode started = call(200, post("/api/media/jobs").with(csrf()), owner,
+                Map.of("contentType", "video/mp4", "sizeBytes", 100, "listingId", listing));
+        String job = started.path("jobId").asString();
+        call(200, post("/api/admin/listings/" + listing + "/hide").with(csrf()), admin);
+        storage.put(started.path("transfer").path("url").asString(), 100);
+        call(200, post("/api/media/jobs/" + job + "/input-complete").with(csrf()), owner);
+        String workerJob = "/api/internal/media/jobs/" + job;
+        String lease = worker(200, workerJob + "/claim", Map.of()).path("leaseId").asString();
+        storage.put(worker(200, workerJob + "/result-upload", Map.of("leaseId", lease, "sizeBytes", 80))
+                .path("url").asString(), 80);
+        worker(200, workerJob + "/result-complete", Map.of("leaseId", lease));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM listing_tours WHERE job_id = ?", Integer.class, job)).isOne();
+        call(200, post("/api/media/jobs/" + job + "/preview").with(csrf()), owner);
+
+        // 작성 중인 매물도 숨길 수 있고, 작성 중 매물의 공개 해제는 현재 값을 돌려준다.
+        String draft = createListing(owner, "작성 중");
+        assertThat(call(200, post("/api/listings/" + draft + "/unpublish").with(csrf()), owner)
+                .path("status").asString()).isEqualTo("DRAFT");
+        assertThat(call(200, post("/api/admin/listings/" + draft + "/hide").with(csrf()), admin)
+                .path("status").asString()).isEqualTo("HIDDEN");
+    }
+
+    private String publishedListing(MockHttpSession owner, double latitude, double longitude) throws Exception {
+        String listing = createListing(owner, "공개 매물");
+        Map<String, Object> fields = new java.util.HashMap<>(COMPLETE_FIELDS);
+        fields.put("latitude", latitude);
+        fields.put("longitude", longitude);
+        call(200, patch("/api/listings/" + listing).with(csrf()), owner, fields);
+        String tour = jdbc.queryForObject("SELECT id FROM listing_tours WHERE job_id = ?", String.class,
+                finishJob(owner, listing));
+        call(200, post("/api/listings/" + listing + "/tours/" + tour + "/approve").with(csrf()), owner);
+        call(200, post("/api/listings/" + listing + "/publish").with(csrf()), owner, Map.of("tourId", tour));
+        return listing;
+    }
+
+    /** 브라우저 업로드부터 Worker 결과 완료까지 진행해 RESULT_READY 작업을 만든다. */
+    private String finishJob(MockHttpSession owner, String listing) throws Exception {
+        JsonNode started = call(200, post("/api/media/jobs").with(csrf()), owner,
+                Map.of("contentType", "video/mp4", "sizeBytes", 100, "listingId", listing));
+        String job = started.path("jobId").asString();
+        storage.put(started.path("transfer").path("url").asString(), 100);
+        call(200, post("/api/media/jobs/" + job + "/input-complete").with(csrf()), owner);
+        String workerJob = "/api/internal/media/jobs/" + job;
+        String lease = worker(200, workerJob + "/claim", Map.of()).path("leaseId").asString();
+        String resultUrl = worker(200, workerJob + "/result-upload", Map.of("leaseId", lease, "sizeBytes", 80))
+                .path("url").asString();
+        storage.put(resultUrl, 80);
+        worker(200, workerJob + "/result-complete", Map.of("leaseId", lease));
+        return job;
+    }
+
+    private String createListing(MockHttpSession owner, String title) throws Exception {
+        return call(200, post("/api/listings").with(csrf()), owner, Map.of("title", title)).path("listingId").asString();
+    }
+
+    private UUID member(String role) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO members (id, identity_provider, provider_subject, role) VALUES (?, 'google', ?, ?)",
+                id.toString(), id.toString().getBytes(), role);
+        return id;
+    }
+
+    private static MockHttpSession session(UUID memberId) {
+        return TestSessions.member(memberId);
+    }
+
+    private JsonNode worker(int status, String path, Object body) throws Exception {
+        var response = mvc.perform(post(path).contextPath("/api").header("Authorization", "Bearer " + WORKER_TOKEN)
+                .contentType("application/json").content(json.writeValueAsString(body))).andReturn().getResponse();
+        assertThat(response.getStatus()).as(path + " " + response.getContentAsString()).isEqualTo(status);
+        return json.readTree(response.getContentAsString());
+    }
+
+    private JsonNode call(int status, MockHttpServletRequestBuilder request, MockHttpSession session) throws Exception {
+        return call(status, request, session, null);
+    }
+
+    private JsonNode call(int status, MockHttpServletRequestBuilder request, MockHttpSession session, Object body)
+            throws Exception {
+        request.contextPath("/api");
+        if (session != null) request.session(session);
+        if (body != null) request.contentType("application/json")
+                .content(body instanceof String raw ? raw : json.writeValueAsString(body));
+        var response = mvc.perform(request).andReturn().getResponse();
+        assertThat(response.getStatus()).as(response.getContentAsString()).isEqualTo(status);
+        String content = response.getContentAsString();
+        return content.isEmpty() ? json.nullNode() : json.readTree(content);
+    }
+}

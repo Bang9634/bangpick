@@ -63,6 +63,23 @@ class MediaQueueMigrationTests {
                 .isEqualTo("QUEUED");
     }
 
+    @Test
+    void existingJobsStayUnlinkedAfterListingMigration() {
+        String url = "jdbc:h2:mem:queue_" + UUID.randomUUID().toString().replace("-", "")
+                + ";MODE=MySQL;DB_CLOSE_DELAY=-1";
+        Flyway.configure().dataSource(url, "sa", "").target("6").load().migrate();
+        JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
+        String id = insert(jdbc);
+        jdbc.update("UPDATE media_jobs SET status = 'RESULT_READY', result_key = 'outputs/x/y/room.ply' WHERE id = ?", id);
+
+        Flyway.configure().dataSource(url, "sa", "").load().migrate();
+
+        assertThat(jdbc.queryForObject("SELECT listing_id FROM media_jobs WHERE id = ?", String.class, id)).isNull();
+        assertThat(jdbc.queryForObject("SELECT status FROM media_jobs WHERE id = ?", String.class, id))
+                .isEqualTo("RESULT_READY");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM listing_tours", Integer.class)).isZero();
+    }
+
     private static String insert(JdbcTemplate jdbc) {
         String id = UUID.randomUUID().toString();
         jdbc.update("""
