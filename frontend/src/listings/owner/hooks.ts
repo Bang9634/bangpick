@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '@/lib/api/client'
 import type { JobStatus } from '@/media/api'
+import { objectTransfer } from '@/media/api'
 import {
+  completePhoto, deleteListing, deletePhoto, getPhotos, reorderPhotos, startPhoto,
   createListing, getListingJobs, getListingTours, getMyListing, getMyListings, publishListing, reviewTour,
   unpublishListing, updateListing, type EditableListing, type OwnerListing,
 } from './api'
@@ -11,6 +13,7 @@ export const ownerKeys = {
   listing: (listingId: string) => ['owner-listing', listingId] as const,
   jobs: (listingId: string) => ['owner-listing', listingId, 'jobs'] as const,
   tours: (listingId: string) => ['owner-listing', listingId, 'tours'] as const,
+  photos: (listingId: string) => ['owner-listing', listingId, 'photos'] as const,
 }
 
 const activeStatuses: ReadonlySet<JobStatus> = new Set(['QUEUED', 'PROCESSING'])
@@ -101,5 +104,63 @@ export function useReviewTour(listingId: string) {
     mutationFn: ({ tourId, decision }: { tourId: string; decision: 'approve' | 'reject' }) =>
       reviewTour(listingId, tourId, decision),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ownerKeys.tours(listingId) }),
+  })
+}
+
+export function useDeleteListing(listingId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => deleteListing(listingId),
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: ownerKeys.listing(listingId) })
+      void queryClient.invalidateQueries({ queryKey: ownerKeys.mine })
+    },
+  })
+}
+
+/** 사진 읽기 URL은 5분이면 만료되므로 4분이 지나면 다시 받는다. */
+export function usePhotos(listingId: string) {
+  return useQuery({
+    queryKey: ownerKeys.photos(listingId),
+    queryFn: ({ signal }) => getPhotos(listingId, signal),
+    staleTime: 4 * 60_000,
+    refetchInterval: 4 * 60_000,
+  })
+}
+
+/** 사진 한 장을 올린다: 시작 → OCI에 직접 PUT → 완료. 줄이기는 호출하는 쪽에서 끝낸 뒤 넘긴다. */
+export function useUploadPhoto(listingId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ blob, contentType, signal }: { blob: Blob; contentType: string; signal?: AbortSignal }) => {
+      const started = await startPhoto(listingId, contentType, blob.size, signal)
+      await objectTransfer(started.transfer, 'PUT', blob, signal)
+      return completePhoto(listingId, started.photoId, signal)
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ownerKeys.photos(listingId) }),
+  })
+}
+
+export function useCompletePhoto(listingId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (photoId: string) => completePhoto(listingId, photoId),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ownerKeys.photos(listingId) }),
+  })
+}
+
+export function useReorderPhotos(listingId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (photoIds: string[]) => reorderPhotos(listingId, photoIds),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ownerKeys.photos(listingId) }),
+  })
+}
+
+export function useDeletePhoto(listingId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (photoId: string) => deletePhoto(listingId, photoId),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ownerKeys.photos(listingId) }),
   })
 }

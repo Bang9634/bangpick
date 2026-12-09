@@ -67,7 +67,7 @@ export function requestResultPreview(token: string | null, jobId: string, signal
   return requestMedia(token, `/${encodeURIComponent(jobId)}/preview`, { method: 'POST', signal })
 }
 
-export async function objectTransfer(grant: Transfer, method: Transfer['method'], body?: File, signal?: AbortSignal) {
+export async function objectTransfer(grant: Transfer, method: Transfer['method'], body?: Blob, signal?: AbortSignal) {
   const url = new URL(grant.url)
   if (url.protocol !== 'https:' || url.username || url.password || grant.method !== method) {
     throw new Error('파일 전송 URL이 올바르지 않습니다.')

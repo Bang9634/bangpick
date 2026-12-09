@@ -17,6 +17,8 @@ type MockJob = {
 }
 const jobs = new Map<string, MockJob>()
 let samplePly: Uint8Array | null = null
+/** 매물 사진 객체(키: 매물 ID/파일 이름). ownerListings.ts가 크기 확인과 삭제에 쓴다. */
+export const photoObjects = new Map<string, { bytes: Uint8Array; type: string }>()
 
 /** 매물 mock(ownerListings.ts)이 등록한다. 작업에 매물을 붙일 수 있는지 확인하고, 안 되면 상태 코드를 준다. */
 let canUploadTo: ((listingId: string, owner: string) => true | number) | null = null
@@ -120,6 +122,20 @@ export const mediaHandlers = [
     if (!job) return new HttpResponse(null, { status: 404 })
     job.uploaded = true
     return new HttpResponse(null, { status: 200 })
+  }),
+
+  // 매물 사진: 올린 바이트를 그대로 돌려준다. 새로고침하면 사라진다.
+  http.put(`${storageOrigin}/photos/:listingId/:file`, async ({ request, params }) => {
+    photoObjects.set(`${params.listingId}/${params.file}`, {
+      bytes: new Uint8Array(await request.arrayBuffer()), type: request.headers.get('Content-Type') ?? 'image/jpeg',
+    })
+    return new HttpResponse(null, { status: 200 })
+  }),
+
+  http.get(`${storageOrigin}/photos/:listingId/:file`, ({ params }) => {
+    const object = photoObjects.get(`${params.listingId}/${params.file}`)
+    if (!object) return new HttpResponse(null, { status: 404 })
+    return new HttpResponse(object.bytes.slice().buffer, { headers: { 'Content-Type': object.type } })
   }),
 
   http.get(`${storageOrigin}/outputs/:jobId/mock/room.ply`, () => {

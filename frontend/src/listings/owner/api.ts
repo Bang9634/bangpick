@@ -1,5 +1,5 @@
-import { apiJson, type ApiRequest, type ErrorMessages } from '@/lib/api/client'
-import type { JobErrorCode, JobStatus } from '@/media/api'
+import { apiJson, apiNoContent, type ApiRequest, type ErrorMessages } from '@/lib/api/client'
+import type { JobErrorCode, JobStatus, Transfer } from '@/media/api'
 import type { PriceFields, PropertyType, RoomStructure } from '../api'
 
 // contracts/README.md의 "매물과 투어 공개" 중 등록자 API를 따른다. 회원 세션과 CSRF를 쓴다.
@@ -86,10 +86,16 @@ const common: Omit<ErrorMessages, 'fallback'> = {
   503: '지금은 파일 처리 기능을 쓸 수 없습니다.',
 }
 
+/** 상태를 바꾸는 요청(GET 외)에만 CSRF 헤더를 붙인다. */
+const withCsrf = (request: Omit<ApiRequest, 'csrf'>): ApiRequest =>
+  ({ ...request, csrf: (request.method ?? 'GET') !== 'GET' })
+
 function listingApi<T>(path: string, request: Omit<ApiRequest, 'csrf'>, messages: ErrorMessages): Promise<T> {
-  // 상태를 바꾸는 요청에만 CSRF 헤더를 붙인다.
-  const csrf = request.method === 'POST' || request.method === 'PATCH'
-  return apiJson<T>(`/listings${path}`, { ...request, csrf }, { ...common, ...messages })
+  return apiJson<T>(`/listings${path}`, withCsrf(request), { ...common, ...messages })
+}
+
+function listingCommand(path: string, request: Omit<ApiRequest, 'csrf'>, messages: ErrorMessages): Promise<void> {
+  return apiNoContent(`/listings${path}`, withCsrf(request), { ...common, ...messages })
 }
 
 const id = (value: string) => encodeURIComponent(value)
@@ -147,6 +153,63 @@ export function publishListing(listingId: string, tourId: string): Promise<Owner
 export function unpublishListing(listingId: string): Promise<OwnerListing> {
   return listingApi(`/${id(listingId)}/unpublish`, { method: 'POST' }, {
     409: '숨겨진 매물은 관리자만 되돌릴 수 있습니다.', fallback: '공개를 내리지 못했습니다.',
+  })
+}
+
+/** 비공개(DRAFT) 매물만 지울 수 있다. 지운 매물은 다시 볼 수 없다. */
+export function deleteListing(listingId: string): Promise<void> {
+  return listingCommand(`/${id(listingId)}`, { method: 'DELETE' }, {
+    409: '공개 중이거나 숨겨진 매물은 지울 수 없습니다. 공개를 먼저 내리세요.',
+    fallback: '매물을 지우지 못했습니다.',
+  })
+}
+
+// 매물 사진(결정 0011). 브라우저가 줄여 다시 인코딩한 JPEG·WebP를 OCI에 직접 올린다.
+export const MAX_PHOTOS = 10
+export const MAX_PHOTO_BYTES = 5 * 1024 * 1024
+export type PhotoStatus = 'UPLOADING' | 'READY'
+export type OwnerPhoto = {
+  photoId: string
+  status: PhotoStatus
+  contentType: string
+  sizeBytes: number
+  /** READY 사진의 순서. 0이 대표 사진이고 UPLOADING이면 null이다. */
+  position: number | null
+  createdAt: string
+  /** READY일 때 5분 읽기 URL. */
+  transfer: Transfer | null
+}
+export type StartedPhoto = { photoId: string; transfer: Transfer }
+
+const photoMessages = {
+  409: '사진을 바꿀 수 없습니다. 10장까지 올릴 수 있고, 숨겨진 매물은 사진을 바꿀 수 없습니다.',
+}
+
+export function getPhotos(listingId: string, signal?: AbortSignal): Promise<OwnerPhoto[]> {
+  return listingApi(`/${id(listingId)}/photos`, { signal }, { fallback: '사진을 불러오지 못했습니다.' })
+}
+
+export function startPhoto(listingId: string, contentType: string, sizeBytes: number, signal?: AbortSignal): Promise<StartedPhoto> {
+  return listingApi(`/${id(listingId)}/photos`, { method: 'POST', payload: { contentType, sizeBytes }, signal }, {
+    ...photoMessages, 400: '사진 형식이나 크기를 확인하세요.', fallback: '사진 올리기를 시작하지 못했습니다.',
+  })
+}
+
+export function completePhoto(listingId: string, photoId: string, signal?: AbortSignal): Promise<OwnerPhoto> {
+  return listingApi(`/${id(listingId)}/photos/${id(photoId)}/complete`, { method: 'POST', signal }, {
+    409: '사진 저장을 확인하지 못했습니다. 지우고 다시 올려 주세요.', fallback: '사진 저장을 확인하지 못했습니다.',
+  })
+}
+
+export function reorderPhotos(listingId: string, photoIds: string[]): Promise<void> {
+  return listingCommand(`/${id(listingId)}/photos/order`, { method: 'PUT', payload: { photoIds } }, {
+    ...photoMessages, 400: '사진 목록이 바뀌었습니다. 새로고침한 뒤 다시 시도하세요.', fallback: '순서를 바꾸지 못했습니다.',
+  })
+}
+
+export function deletePhoto(listingId: string, photoId: string): Promise<void> {
+  return listingCommand(`/${id(listingId)}/photos/${id(photoId)}`, { method: 'DELETE' }, {
+    ...photoMessages, fallback: '사진을 지우지 못했습니다.',
   })
 }
 
