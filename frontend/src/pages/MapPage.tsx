@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { boundsParam, MAX_PUBLIC_LISTINGS, type Bounds } from '@/listings/api'
 import { ListingMap } from '@/listings/ListingMap'
@@ -44,24 +44,25 @@ export function MapPage() {
   const truncated = listings.length >= MAX_PUBLIC_LISTINGS
 
   return (
-    <div className="flex h-svh flex-col">
-      <header className="flex items-center justify-between gap-3 border-b px-4 py-2">
-        <Link to="/" className="font-bold text-primary">bangpick</Link>
-        <p className="text-sm text-muted-foreground" aria-live="polite">
-          {listError ? listError.message
+    // 공통 내비게이션 높이를 뺀 나머지를 지도 화면이 채운다.
+    <div className="flex h-[calc(100svh-var(--spacing-nav))] flex-col">
+      <div className="flex h-13 shrink-0 items-center justify-between gap-3 border-b bg-secondary/80 px-4 backdrop-blur-xl backdrop-saturate-180 sm:px-6">
+        <h1 className="text-tagline">지도</h1>
+        <p className="truncate text-caption text-muted-foreground" aria-live="polite">
+          {listError ? <span className="text-destructive">{listError.message}</span>
             : bbox === null ? ''
             : isFetching ? '매물을 찾는 중…'
             : truncated ? `공개 매물 ${MAX_PUBLIC_LISTINGS}개 이상 · 지도를 확대해 보세요`
             : `이 지역 공개 매물 ${listings.length}개`}
         </p>
-      </header>
+      </div>
 
       <div className="relative flex min-h-0 flex-1 flex-col md:flex-row">
         <div className="min-h-0 flex-1">
           {appKey ? (
             <ListingMap appKey={appKey} listings={listings} onBoundsChange={onBoundsChange} onSelect={onMapSelect} />
           ) : (
-            <div className="grid h-full place-items-center p-6 text-center text-sm text-muted-foreground">
+            <div className="grid h-full place-items-center bg-secondary p-6 text-center text-caption text-muted-foreground">
               <p>
                 카카오맵 키가 설정되지 않아 지도를 표시하지 않습니다.<br />
                 <code>VITE_KAKAO_MAP_APP_KEY</code>를 설정하면 지도가 나타납니다. 매물은 목록에서 확인할 수 있습니다.
@@ -72,18 +73,18 @@ export function MapPage() {
 
         {showPanel && (
           <aside aria-label="매물 정보"
-            className="max-h-[55svh] overflow-y-auto border-t bg-background p-4 md:max-h-none md:w-96 md:border-t-0 md:border-l">
+            className="max-h-[55svh] overflow-y-auto rounded-t-lg border-t bg-background px-5 py-4 md:max-h-none md:w-[400px] md:rounded-none md:border-t-0 md:border-l md:px-6 md:py-5">
             {selectedId ? (
               <ListingDetail key={selectedId} listingId={selectedId} onBack={() => select(null)} />
             ) : (
               <>
-                <div className="mb-2 flex items-center justify-between">
-                  <h2 className="font-semibold">{groupListings ? '이 위치의 매물' : '공개 매물'}</h2>
+                <div className="mb-1 flex items-center justify-between">
+                  <h2 className="text-tagline">{groupListings ? '이 위치의 매물' : '공개 매물'}</h2>
                   {groupListings && <Button variant="ghost" size="sm" onClick={() => setGroup(null)}>닫기</Button>}
                 </div>
                 <ListingList listings={groupListings ?? listings} onSelect={select} />
                 {!groupListings && listings.length === 0 && !isFetching && (
-                  <p className="text-sm text-muted-foreground">아직 공개된 매물이 없습니다.</p>
+                  <p className="py-6 text-caption text-muted-foreground">아직 공개된 매물이 없습니다.</p>
                 )}
               </>
             )}

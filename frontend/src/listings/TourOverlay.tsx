@@ -1,5 +1,6 @@
 import { Component, lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { Transfer } from '@/media/api'
 
@@ -12,7 +13,7 @@ class ViewerBoundary extends Component<{ children: ReactNode }, { failed: boolea
   static getDerivedStateFromError() { return { failed: true } }
   render() {
     if (this.state.failed) {
-      return <p role="alert" className="grid h-full place-items-center p-6 text-center">
+      return <p role="alert" className="grid h-full place-items-center p-6 text-center text-body">
         3D 뷰어를 불러오지 못했습니다. 새로고침한 뒤 다시 시도하세요.
       </p>
     }
@@ -62,14 +63,18 @@ export function TourOverlay({ title, transfer, onClose }: Props) {
 
   return createPortal(
     <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={`${title} 3D 투어`}
-      className="fixed inset-0 z-50 flex flex-col bg-[#17232c] text-white">
-      <div className="flex items-center justify-between gap-3 px-4 py-3">
-        <h2 className="truncate font-semibold">{title}</h2>
-        <Button ref={closeRef} variant="secondary" onClick={onClose}>닫기</Button>
+      // dark: 투어는 DESIGN.md의 어두운 면(surface-black)을 쓰고, 글자·링크 색도 어두운 면 값으로 바꾼다.
+      className="dark fixed inset-0 z-50 flex flex-col bg-background text-foreground">
+      <div className="flex items-center justify-between gap-3 px-4 py-2 sm:px-6">
+        <h2 className="truncate text-tagline">{title}</h2>
+        <Button ref={closeRef} size="icon" aria-label="닫기"
+          className="bg-chip/64 text-ink hover:bg-chip/80" onClick={onClose}>
+          <XIcon aria-hidden className="size-5" />
+        </Button>
       </div>
       <div className="min-h-0 flex-1">
         <ViewerBoundary>
-          <Suspense fallback={<p className="grid h-full place-items-center">뷰어를 준비하는 중…</p>}>
+          <Suspense fallback={<p className="grid h-full place-items-center text-caption text-muted-foreground">뷰어를 준비하는 중…</p>}>
             <ResultViewer transfer={transfer} fill ariaLabel={`${title} 3D 장면`} />
           </Suspense>
         </ViewerBoundary>

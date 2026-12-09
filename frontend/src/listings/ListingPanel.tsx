@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { ChevronLeft, Rotate3d } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ApiError } from '@/lib/api/client'
@@ -43,26 +44,41 @@ export function ListingDetail({ listingId, onBack }: DetailProps) {
     reset()
   }, [reset])
 
-  const back = <Button variant="ghost" size="sm" onClick={onBack}>← 돌아가기</Button>
-  if (isPending) return <div className="space-y-3">{back}<p className="text-sm text-muted-foreground">매물 정보를 불러오는 중…</p></div>
-  if (error) return <div className="space-y-3">{back}<p role="alert" className="text-sm text-destructive">{error.message}</p></div>
+  const back = (
+    <Button variant="ghost" size="sm" className="-ml-2 px-2" onClick={onBack}>
+      <ChevronLeft aria-hidden />돌아가기
+    </Button>
+  )
+  if (isPending) return <div className="space-y-3">{back}<p className="text-caption text-muted-foreground">매물 정보를 불러오는 중…</p></div>
+  if (error) return <div className="space-y-3">{back}<p role="alert" className="text-caption text-destructive">{error.message}</p></div>
 
   const facts = [roomTypeLabel(listing.roomType), formatArea(listing.areaM2)].filter(Boolean)
   return (
-    <article className="space-y-4">
+    <article className="space-y-5">
       {back}
-      <header>
-        <p className="text-sm text-muted-foreground">{listing.regionName ?? '지역 정보 없음'}</p>
-        <h2 className="text-xl font-bold">{listing.title}</h2>
+      <header className="space-y-1">
+        <p className="text-caption text-muted-foreground">{listing.regionName ?? '지역 정보 없음'}</p>
+        <h2 className="text-lead font-semibold">{listing.title}</h2>
       </header>
-      <p className="text-lg font-semibold">{formatPrice(listing.depositWon, listing.monthlyRentWon)}</p>
-      {facts.length > 0 && <p className="text-sm">{facts.join(' · ')}</p>}
-      {listing.description && <p className="text-sm leading-relaxed whitespace-pre-line">{listing.description}</p>}
-      <Button size="lg" className="w-full" disabled={openTour.isPending} onClick={() => openTour.mutate()}>
-        {openTour.isPending ? '3D 투어를 여는 중…' : '3D로 방 둘러보기'}
-      </Button>
-      {openTour.error && <p role="alert" className="text-sm text-destructive">{openTour.error.message}</p>}
-      <p className="text-xs text-muted-foreground">
+      <div className="space-y-3">
+        <p className="text-tagline">{formatPrice(listing.depositWon, listing.monthlyRentWon)}</p>
+        {facts.length > 0 && (
+          <ul className="flex flex-wrap gap-2" aria-label="매물 정보">
+            {facts.map(fact => (
+              <li key={fact} className="rounded-full border px-3 py-1 text-caption">{fact}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {listing.description && <p className="text-body whitespace-pre-line">{listing.description}</p>}
+      <div className="space-y-2">
+        <Button size="lg" className="w-full" disabled={openTour.isPending} onClick={() => openTour.mutate()}>
+          <Rotate3d aria-hidden className="size-5" />
+          {openTour.isPending ? '3D 투어를 여는 중…' : '3D로 방 둘러보기'}
+        </Button>
+        {openTour.error && <p role="alert" className="text-caption text-destructive">{openTour.error.message}</p>}
+      </div>
+      <p className="text-fine text-muted-foreground">
         지도 위치는 약 1km 범위의 대략적인 위치입니다. 3D 장면은 실제 치수와 다를 수 있습니다.
       </p>
       {transfer && <TourOverlay title={listing.title} transfer={transfer} onClose={closeTour} />}
@@ -72,13 +88,14 @@ export function ListingDetail({ listingId, onBack }: DetailProps) {
 
 export function ListingList({ listings, onSelect }: { listings: PublicListing[]; onSelect: (id: string) => void }) {
   return (
-    <ul className="divide-y">
+    <ul className="-mx-2">
       {listings.map(listing => (
         <li key={listing.listingId}>
-          <button type="button" className="w-full py-3 text-left hover:bg-muted/50 focus-visible:bg-muted/50"
+          <button type="button"
+            className="w-full rounded-sm px-2 py-3 text-left transition-colors hover:bg-secondary focus-visible:bg-secondary"
             onClick={() => onSelect(listing.listingId)}>
-            <span className="block font-medium">{listing.title}</span>
-            <span className="block text-sm text-muted-foreground">
+            <span className="block text-body font-semibold">{listing.title}</span>
+            <span className="block text-caption text-muted-foreground">
               {formatPrice(listing.depositWon, listing.monthlyRentWon)}
               {listing.regionName && ` · ${listing.regionName}`}
             </span>
