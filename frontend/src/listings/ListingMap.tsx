@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef } from 'react'
-import { Map, MapMarker, MarkerClusterer, useKakaoLoader } from 'react-kakao-maps-sdk'
+import { Map, MapMarker, MarkerClusterer } from 'react-kakao-maps-sdk'
+import { useKakaoMapSdk } from './kakao'
 import type { Bounds, PublicListing } from './api'
 
 /** 첫 화면은 서울 시청 부근. 매물 위치는 근사 좌표라 같은 칸의 매물은 한 점에 겹친다. */
@@ -42,10 +43,7 @@ const ListingMarker = memo(function ListingMarker({ listing, register, onSelect 
 })
 
 export const ListingMap = memo(function ListingMap({ appKey, listings, onBoundsChange, onSelect }: Props) {
-  // 키는 브라우저에 노출되는 값이며, 카카오 콘솔에 등록한 도메인에서만 동작한다.
-  const [loading, error] = useKakaoLoader({
-    appkey: appKey, libraries: ['clusterer'], url: 'https://dapi.kakao.com/v2/maps/sdk.js',
-  })
+  const [loading, error] = useKakaoMapSdk(appKey)
   const mapRef = useRef<kakao.maps.Map | null>(null)
   const hostRef = useRef<HTMLDivElement>(null)
   // 클러스터의 마커에서 원래 매물을 찾는다. SDK가 돌려주는 좌표는 투영 변환 오차가 있어 좌표로 되짚지 않는다.

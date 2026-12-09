@@ -2,6 +2,7 @@ import { http, HttpResponse } from 'msw'
 import type { PublicListing, PublicListingDetail } from '@/listings/api'
 import { createSamplePly } from '../samplePly'
 import { storageOrigin } from './media'
+import { publishedOwnerListings } from './ownerListings'
 
 // contracts/README.md의 "매물과 투어 공개" 중 방문자 API를 따른다.
 // 근사 좌표는 0.01° 칸 중심이다. 두 매물은 같은 칸에 있어 지도에서 한 점에 겹친다.
@@ -31,9 +32,12 @@ const plainNumber = /^\s*[+-]?\d{1,3}(\.\d{1,12})?\s*$/
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const noStore = { 'Cache-Control': 'no-store' }
 
+/** 고정 예시 매물에 등록자 mock에서 공개한 매물을 더한다. */
+const allListings = () => [...listings, ...publishedOwnerListings()]
+
 function findListing(id: unknown): PublicListingDetail | Response {
   if (typeof id !== 'string' || !uuid.test(id)) return new HttpResponse(null, { status: 400 })
-  return listings.find(l => l.listingId === id) ?? new HttpResponse(null, { status: 404 })
+  return allListings().find(l => l.listingId === id) ?? new HttpResponse(null, { status: 404 })
 }
 
 function summary({ description: _description, ...listing }: PublicListingDetail): PublicListing {
@@ -51,7 +55,7 @@ export const listingHandlers = [
       || [minLat, maxLat].some(v => Math.abs(v) > 90)) {
       return new HttpResponse(null, { status: 400 })
     }
-    const found = listings.filter(l => l.approxLatitude >= minLat && l.approxLatitude <= maxLat
+    const found = allListings().filter(l => l.approxLatitude >= minLat && l.approxLatitude <= maxLat
       && l.approxLongitude >= minLng && l.approxLongitude <= maxLng)
     const sorted = [...found].sort((a, b) => a.listingId.localeCompare(b.listingId))
     return HttpResponse.json(sorted.slice(0, 200).map(summary), { headers: noStore })

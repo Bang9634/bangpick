@@ -3,10 +3,11 @@ import { applyMockLoginFromUrl } from './session'
 import { authHandlers } from './handlers/auth'
 import { listingHandlers } from './handlers/listings'
 import { mediaHandlers } from './handlers/media'
+import { ownerListingHandlers } from './handlers/ownerListings'
 
 export async function startMocking() {
   applyMockLoginFromUrl()
-  const worker = setupWorker(...authHandlers, ...mediaHandlers, ...listingHandlers)
+  const worker = setupWorker(...authHandlers, ...mediaHandlers, ...ownerListingHandlers, ...listingHandlers)
   await worker.start({
     // Vite 모듈·정적 파일은 그대로 통과시키고, handler가 없는 /api 요청만 알린다.
     onUnhandledFrame({ frame, defaults }) {

@@ -12,16 +12,27 @@ const processingMs = 8_000
 const maxSourceBytes = 512 * 1024 * 1024
 const sourceTypes = new Set(['video/mp4', 'video/quicktime', 'video/webm'])
 
-type MockJob = { jobId: string; owner: string; uploaded: boolean; confirmedAt: number | null }
+type MockJob = {
+  jobId: string; owner: string; listingId: string | null; uploaded: boolean; confirmedAt: number | null; createdAt: string
+}
 const jobs = new Map<string, MockJob>()
 let samplePly: Uint8Array | null = null
+
+/** 매물 mock(ownerListings.ts)이 등록한다. 작업에 매물을 붙일 수 있는지 확인하고, 안 되면 상태 코드를 준다. */
+let canUploadTo: ((listingId: string, owner: string) => true | number) | null = null
+export function setUploadCheck(check: typeof canUploadTo) { canUploadTo = check }
+
+/** 매물에 연결된 작업을 최신순으로 돌려준다. */
+export function jobsOfListing(listingId: string): MockJob[] {
+  return [...jobs.values()].filter(job => job.listingId === listingId).reverse()
+}
 
 function ownerOf(request: Request): string | null {
   if (request.headers.get('Authorization')?.startsWith('Bearer ')) return 'dev-token'
   return currentMember()?.id ?? null
 }
 
-function statusOf(job: MockJob): JobStatus {
+export function statusOf(job: MockJob): JobStatus {
   if (job.confirmedAt === null) return 'UPLOADING'
   const elapsed = Date.now() - job.confirmedAt
   if (elapsed < queuedMs) return 'QUEUED'
@@ -52,13 +63,21 @@ export const mediaHandlers = [
   http.post('/api/media/jobs', async ({ request }) => {
     const auth = authorize(request)
     if (auth instanceof Response) return auth
-    const { contentType, sizeBytes } = await request.json() as { contentType?: string; sizeBytes?: number }
+    const { contentType, sizeBytes, listingId } =
+      await request.json() as { contentType?: string; sizeBytes?: number; listingId?: string }
     if (!contentType || !sourceTypes.has(contentType) || !Number.isSafeInteger(sizeBytes)
       || sizeBytes! <= 0 || sizeBytes! > maxSourceBytes) {
       return new HttpResponse(null, { status: 400 })
     }
+    if (listingId !== undefined) {
+      const allowed = canUploadTo?.(listingId, auth.owner)
+      if (allowed !== true) return new HttpResponse(null, { status: allowed ?? 404 })
+    }
     const jobId = crypto.randomUUID()
-    jobs.set(jobId, { jobId, owner: auth.owner, uploaded: false, confirmedAt: null })
+    jobs.set(jobId, {
+      jobId, owner: auth.owner, listingId: listingId ?? null, uploaded: false, confirmedAt: null,
+      createdAt: new Date().toISOString(),
+    })
     return HttpResponse.json({ jobId, transfer: transfer(`inputs/${jobId}/source`, 'PUT', sizeBytes!) })
   }),
 

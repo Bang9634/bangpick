@@ -22,7 +22,7 @@ export async function csrfHeaders(signal?: AbortSignal): Promise<Record<string, 
 }
 
 export type ApiRequest = {
-  method?: 'GET' | 'POST'
+  method?: 'GET' | 'POST' | 'PATCH'
   payload?: object
   headers?: Record<string, string>
   /** 회원 세션으로 상태를 바꾸는 요청이면 CSRF 헤더를 붙인다. */
