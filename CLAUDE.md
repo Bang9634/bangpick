@@ -24,7 +24,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - frontend 개발에 GPU 의존성을 설치하지 않는다. Worker 전송·감시 기능과 테스트에는 GPU가 필요 없다.
 - 팀원이 Windows도 사용한다. Windows에서는 `mvnw.cmd`와 `.venv\Scripts\python.exe -m bangpick_worker`를 쓴다. 명령을 문서에 추가할 때 OS 차이를 확인한다.
 - Worker 작업 폴더는 관례상 `outputs/worker`(Git 제외)를 쓴다. 영상·PLY·`lease` 파일을 커밋하지 않는다.
-- 다이어그램은 `docs/diagrams/*.puml`(PlantUML)이 원본이다. 새 그림도 PlantUML로 만든다. 원본을 수정하면 저장소 루트에서 `sh docs/diagrams/render.sh`(PlantUML·Graphviz 필요)를 실행해 SVG·PNG를 함께 다시 만들고, 이미지에 폐기 예정 문법 경고가 찍히지 않았는지 확인한다. 상세는 [docs/diagrams/README.md](docs/diagrams/README.md). 새 실험 기록은 `docs/experiments/template.md`를 복사해 다음 번호로 만든다.
+- 다이어그램은 `docs/diagrams/*.puml`(PlantUML)이 원본이다. 새 그림도 PlantUML로 만든다. 원본을 수정하면 저장소 루트에서 `sh docs/diagrams/render.sh`(PlantUML·Graphviz 필요)를 실행해 PNG를 다시 만들고, 이미지에 폐기 예정 문법 경고가 찍히지 않았는지 확인한다. 상세는 [docs/diagrams/README.md](docs/diagrams/README.md). 새 실험 기록은 `docs/experiments/template.md`를 복사해 다음 번호로 만든다.
 
 ## 구조 요약
 
