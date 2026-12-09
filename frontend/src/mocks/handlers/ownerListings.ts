@@ -161,7 +161,14 @@ export function publishedOwnerListings(): PublicListingDetail[] {
     depositWon: l.transactionType && l.transactionType !== 'SALE' ? l.depositWon : null,
     monthlyRentWon: l.transactionType === 'MONTHLY' || l.transactionType === 'SHORT_TERM' ? l.monthlyRentWon : null,
     areaM2: l.areaM2,
-    description: l.description,
+    description: l.description, maintenanceFeeWon: l.maintenanceFeeWon, maintenanceIncluded: l.maintenanceIncluded,
+    supplyAreaM2: l.supplyAreaM2, floor: l.floor, totalFloors: l.totalFloors, bathroomCount: l.bathroomCount,
+    direction: l.direction, directionBasis: l.directionBasis,
+    // 방문자에게는 사용승인 연도만 보인다.
+    approvalYear: l.approvalDate ? Number(l.approvalDate.slice(0, 4)) : null,
+    parkingAvailable: l.parkingAvailable, heatingType: l.heatingType, moveInType: l.moveInType, moveInDate: l.moveInDate,
+    minContractMonths: l.minContractMonths, petsAllowed: l.petsAllowed, moveInRegistration: l.moveInRegistration,
+    jeonseLoanAvailable: l.jeonseLoanAvailable, options: l.options, photos: publicPhotosOf(l.listingId),
   }))
 }
 

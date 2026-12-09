@@ -1,4 +1,4 @@
-import type { PriceFields, PropertyType, RoomStructure, TransactionType } from './api'
+import type { PriceFields, PropertyType, PublicListingDetail, RoomStructure, TransactionType } from './api'
 
 export const propertyTypeLabels: Record<PropertyType, string> = {
   APARTMENT: '아파트', VILLA: '빌라', HOUSE: '단독주택', OFFICETEL: '오피스텔',
@@ -65,4 +65,12 @@ export function formatFloor(floor: number | null, totalFloors: number | null): s
   if (floor === null && totalFloors === null) return null
   const current = floor === null ? '?' : floor < 0 ? `B${-floor}` : `${floor}`
   return totalFloors === null ? `${current}층` : `${current}층 / ${totalFloors}층`
+}
+
+/** 관리비 한 줄. 0은 "관리비 없음"이고 미확인이면 표시하지 않는다. */
+export function maintenanceText(listing: PublicListingDetail): string | null {
+  if (listing.maintenanceFeeWon === null) return null
+  if (listing.maintenanceFeeWon === 0) return '관리비 없음'
+  const included = listing.maintenanceIncluded.map(code => feeItemLabels[code] ?? code).join('·')
+  return `관리비 ${formatWon(listing.maintenanceFeeWon)}${included ? ` (${included} 포함)` : ''}`
 }

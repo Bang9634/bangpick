@@ -7,6 +7,20 @@ import { publishedOwnerListings } from './ownerListings'
 // contracts/README.md의 "매물과 투어 공개" 중 방문자 API를 따른다.
 // 근사 좌표는 0.01° 칸 중심이다. 두 매물은 같은 칸에 있어 지도에서 한 점에 겹친다.
 // ID를 고정해 두어 /map?listing=<id> 주소를 새로고침해도 같은 매물이 열린다.
+type DetailFields = Omit<PublicListingDetail, keyof PublicListing | 'description'>
+const emptyDetails: DetailFields = {
+  maintenanceFeeWon: null, maintenanceIncluded: [], supplyAreaM2: null, floor: null, totalFloors: null,
+  bathroomCount: null, direction: null, directionBasis: null, approvalYear: null, parkingAvailable: null,
+  heatingType: null, moveInType: null, moveInDate: null, minContractMonths: null, petsAllowed: null,
+  moveInRegistration: null, jeonseLoanAvailable: null, options: [], photos: [],
+}
+const richDetails: DetailFields = {
+  ...emptyDetails, maintenanceFeeWon: 70_000, maintenanceIncluded: ['WATER', 'INTERNET'], supplyAreaM2: 33.06,
+  floor: 4, totalFloors: 7, bathroomCount: 1, direction: 'S', directionBasis: 'MAIN_ROOM', approvalYear: 2015,
+  parkingAvailable: false, heatingType: 'INDIVIDUAL', moveInType: 'IMMEDIATE', minContractMonths: 12, petsAllowed: false,
+  options: ['AIR_CONDITIONER', 'BED', 'REFRIGERATOR', 'WASHER'],
+}
+
 const listings: PublicListingDetail[] = [
   sample('3f6c2a10-0001-4c4e-9a11-000000000001', '시청역 도보 5분 원룸', '서울 중구 태평로1가', 37.565, 126.975, 10_000_000, 600_000, 23.5, null, 'OPEN_ONE_ROOM',
     '남향이라 낮에 밝습니다. 엘리베이터 있음.'),
@@ -20,6 +34,7 @@ const listings: PublicListingDetail[] = [
 ]
 let samplePly: Uint8Array | null = null
 
+
 function sample(listingId: string, title: string, regionName: string, lat: number, lng: number, deposit: number, rent: number,
   area: number, propertyType: PublicListing['propertyType'], roomStructure: PublicListing['roomStructure'],
   description: string | null): PublicListingDetail {
@@ -29,6 +44,8 @@ function sample(listingId: string, title: string, regionName: string, lat: numbe
     // 예시 매물은 월세가 0이면 전세로 둔다.
     transactionType: rent === 0 ? 'JEONSE' : 'MONTHLY', salePriceWon: null,
     depositWon: deposit, monthlyRentWon: rent === 0 ? null : rent, areaM2: area, description,
+    // 첫 매물만 상세 항목을 채워 두고 나머지는 미확인으로 둔다.
+    ...(listingId.endsWith('1') ? richDetails : emptyDetails),
   }
 }
 
@@ -44,8 +61,14 @@ function findListing(id: unknown): PublicListingDetail | Response {
   return allListings().find(l => l.listingId === id) ?? new HttpResponse(null, { status: 404 })
 }
 
-function summary({ description: _description, ...listing }: PublicListingDetail): PublicListing {
-  return listing
+/** 지도 목록에는 계약의 publicListing 필드만 담는다. */
+function summary(l: PublicListingDetail): PublicListing {
+  return {
+    listingId: l.listingId, title: l.title, regionName: l.regionName, approxLatitude: l.approxLatitude,
+    approxLongitude: l.approxLongitude, propertyType: l.propertyType, transactionType: l.transactionType,
+    roomStructure: l.roomStructure, roomCount: l.roomCount, salePriceWon: l.salePriceWon, depositWon: l.depositWon,
+    monthlyRentWon: l.monthlyRentWon, areaM2: l.areaM2,
+  }
 }
 
 export const listingHandlers = [

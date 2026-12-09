@@ -6,7 +6,9 @@ import { Button } from '@/components/ui/button'
 import { ApiError } from '@/lib/api/client'
 import type { Transfer } from '@/media/api'
 import { openPublicTour, type PublicListing } from './api'
-import { formatArea, formatPrice, label, propertyTypeLabels, roomStructureLabels } from './format'
+import { formatPrice, maintenanceText } from './format'
+import { ListingFacts } from './ListingFacts'
+import { PhotoGallery } from './PhotoGallery'
 import { TourOverlay } from './TourOverlay'
 import { usePublicListing } from './usePublicListings'
 
@@ -24,7 +26,7 @@ type DetailProps = {
  */
 export function ListingDetail({ listingId, onBack, backLabel = '돌아가기', shareHref }: DetailProps) {
   const queryClient = useQueryClient()
-  const { data: listing, error, isPending } = usePublicListing(listingId)
+  const { data: listing, error, isPending, refetch } = usePublicListing(listingId)
   const [transfer, setTransfer] = useState<Transfer | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   useEffect(() => () => abortRef.current?.abort(), [])
@@ -59,25 +61,20 @@ export function ListingDetail({ listingId, onBack, backLabel = '돌아가기', s
   if (isPending) return <div className="space-y-3">{back}<p className="text-caption text-muted-foreground">매물 정보를 불러오는 중…</p></div>
   if (error) return <div className="space-y-3">{back}<p role="alert" className="text-caption text-destructive">{error.message}</p></div>
 
-  const facts = [label(propertyTypeLabels, listing.propertyType), label(roomStructureLabels, listing.roomStructure),
-    formatArea(listing.areaM2)].filter(Boolean)
+  const maintenance = maintenanceText(listing)
   return (
     <article className="space-y-5">
       {back}
+      <PhotoGallery photos={listing.photos} title={listing.title} onExpired={() => void refetch()} />
       <header className="space-y-1">
         <p className="text-caption text-muted-foreground">{listing.regionName ?? '지역 정보 없음'}</p>
         <h2 className="text-lead font-semibold">{listing.title}</h2>
       </header>
-      <div className="space-y-3">
+      <div className="space-y-1">
         <p className="text-tagline">{formatPrice(listing)}</p>
-        {facts.length > 0 && (
-          <ul className="flex flex-wrap gap-2" aria-label="매물 정보">
-            {facts.map(fact => (
-              <li key={fact} className="rounded-full border px-3 py-1 text-caption">{fact}</li>
-            ))}
-          </ul>
-        )}
+        {maintenance && <p className="text-caption text-muted-foreground">{maintenance}</p>}
       </div>
+      <ListingFacts listing={listing} />
       {listing.description && <p className="text-body whitespace-pre-line">{listing.description}</p>}
       <div className="space-y-2">
         <Button size="lg" className="w-full" disabled={openTour.isPending} onClick={() => openTour.mutate()}>
