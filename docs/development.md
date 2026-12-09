@@ -142,3 +142,12 @@ CI 통과는 아래 범위를 포함하지 않습니다. 해당 변경은 지금
 | MySQL 8.4 | V8 DB에 V9 적용 성공, 상태 제약이 `DELETED`를 받고 잘못된 값을 거부함 | 대기열 MySQL 테스트 4개 통과 |
 
 실제 OCI의 객체 삭제와 사진 URL은 확인하지 않았습니다.
+
+## 2026-12-10 투어 충돌 파일(V10)
+
+[결정 0011](decisions/0011-listing-details-photos-collision.md)의 선택적 충돌 GLB를 백엔드에 추가했습니다. Worker용 `collision-upload`, `result-complete`의 `skipCollision`, 미리보기·방문자 투어 응답의 `collision`입니다. Worker의 GLB 생성·업로드는 아직 없습니다.
+
+| 검증 | 직접 실행 결과 | 범위·한계 |
+| --- | --- | --- |
+| 백엔드 `verify` | 63개 중 57개 통과, 선택 테스트 6개 건너뜀 | H2와 메모리 스토리지에서 결과 업로드 전 거부, 같은 접두사 키, 크기 불일치 `409`, 결과 재업로드 시 충돌 정보 정리, `skipCollision` 완료, 미리보기·방문자 투어의 두 읽기 URL과 발급 중 숨김 시 모두 회수를 확인 |
+| MySQL 8.4 | V9 DB에 V10 적용 성공 | 대기열 MySQL 테스트 4개 통과 |

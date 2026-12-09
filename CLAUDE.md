@@ -30,7 +30,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 자세한 설계는 [docs/architecture.md](docs/architecture.md), 구현·검증 상태는 [docs/development.md](docs/development.md), API 계약은 [contracts/README.md](contracts/README.md)에 있다.
 
-- **파일 본문은 백엔드를 거치지 않는다.** 백엔드는 MySQL에 객체 키만 저장하고, 요청 시점에 객체 단위 임시 URL(OCI PAR)을 발급·회수한다. 브라우저와 Worker가 OCI와 직접 `PUT`/`GET`한다. 키 형식: `inputs/<jobId>/source.<ext>`, `outputs/<jobId>/<resultId>/room.ply`.
+- **파일 본문은 백엔드를 거치지 않는다.** 백엔드는 MySQL에 객체 키만 저장하고, 요청 시점에 객체 단위 임시 URL(OCI PAR)을 발급·회수한다. 브라우저와 Worker가 OCI와 직접 `PUT`/`GET`한다. 키 형식: `inputs/<jobId>/source.<ext>`, `outputs/<jobId>/<resultId>/room.ply`(선택 충돌 파일 `room.collision.glb`), `photos/<listingId>/<photoId>.<jpg|webp>`.
 - **백엔드 media 패키지 경계** (`backend/src/main/java/io/bangpick/backend/media/`): `MediaController`(HTTP) → `MediaJobs`(소유권·점유 확인, 상태 전환, 트랜잭션) → `MediaJobRepository`(SQL, `FOR UPDATE SKIP LOCKED` 행 잠금) / `MediaStorage` 인터페이스 ← `OciMediaStorage`(OCI SDK와 예외 변환을 여기에만 둔다). 인증은 `auth/`(Google OAuth 세션·CSRF, `members.role` 기반 관리자 확인). 매물은 `listing/`이 맡고(로그인 활성 시만), `media`는 `ListingLink` 인터페이스만 정의해 매물 구현에 의존하지 않는다. `listing`은 `ListingMedia`로만 작업 목록·결과 읽기 URL을 받는다.
 - **작업 상태와 점유(lease)**: 업로드 확인 → `QUEUED` → Worker `claim-next`가 `PROCESSING`과 lease ID를 발급 → heartbeat로 만료를 연장하고 결과 업로드·완료 보고 → `RESULT_READY`. 입력·처리 실패 보고는 30초·60초 뒤 재시도, 최대 3회 후 `FAILED`. 만료된 `PROCESSING`은 자동으로 재점유하지 않는다. 운영자가 이전 실행이 중단됐음을 확인하고 별도 복구 토큰으로 `recover-expired`를 호출해야 한다. 모든 Worker 호출은 Worker 토큰과 현재 lease ID로 검증한다. 상태 전환을 바꿀 때는 중복 요청과 이전·만료 lease를 거부하는지 확인한다.
 - **DB 스키마**는 Flyway(`backend/src/main/resources/db/migration/V*.sql`)로 관리한다. 이미 적용된 버전 파일은 수정하지 않고 새 버전을 추가한다. 기존 데이터의 승격은 `MediaQueueMigrationTests`가 다룬다.
