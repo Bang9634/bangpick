@@ -22,6 +22,25 @@ Google 로그인과 OCI 전송은 각각 설정을 켜서 사용합니다. 환�
 
 컨테이너로만 실행할 때 호스트에 Node.js·Java·Python을 모두 설치할 필요는 없습니다. Worker 전송 테스트에는 GPU가 필요하지 않습니다. `build-3d-scene` 실행에는 FFmpeg·COLMAP·Nerfstudio와 CUDA GPU가 필요하며 현재 Worker 이미지에는 포함되지 않습니다. 실제 학습 환경은 [실험 기록](experiments/README.md)에 남깁니다.
 
+## CI 자동 검증
+
+PR과 `main` push마다 GitHub Actions([`ci.yml`](../.github/workflows/ci.yml))가 아래 세 검사를 Ubuntu에서 따로 실행합니다. 실제 Google·OCI 인증키와 GPU는 사용하지 않습니다.
+
+| 검사 | 실행 | 환경 |
+| --- | --- | --- |
+| `backend (mvnw verify)` | `./mvnw -B verify` (H2) | Temurin JDK 21 |
+| `frontend (lint, build)` | `npm ci` → `npm run lint` → `npm run build` | Node.js 24 |
+| `worker (unittest, CPU)` | `python -m unittest discover -s tests` | Python 3.11 |
+
+CI 통과는 아래 범위를 포함하지 않습니다. 해당 변경은 지금처럼 별도로 검증하고 PR에 결과를 적습니다.
+
+- **MySQL 대기열 테스트**(`MediaQueueMySql*Tests`): 일회용 MySQL이 필요해 건너뜁니다. 절차는 [백엔드 안내](../backend/README.md#mysql-작업-대기열-테스트).
+- **실제 Worker CLI 연동**(`MediaWorkerLocalFlowTests`): `BANGPICK_WORKER_E2E_PYTHON`이 없어 건너뜁니다.
+- **GPU 재구성·매칭 실험 테스트**: `BANGPICK_RUN_GPU_TEST` 등 실험용 환경변수가 없어 건너뜁니다.
+- **실제 Google 로그인·OCI 전송·Docker 이미지 빌드**.
+
+건너뛴 테스트 수는 각 검사 실행 화면의 Summary에 표시됩니다. 외부 서비스·도구(MySQL, FFmpeg, COLMAP 등)나 GPU가 필요한 테스트를 추가할 때는 환경변수 조건으로 기본 실행에서 제외합니다(백엔드 `@EnabledIfEnvironmentVariable`, Worker `unittest.skipUnless`). 그래야 CI가 환경 차이로 실패하지 않습니다. 필수 상태 검사 지정은 저장소 운영자가 GitHub 설정에서 별도로 합니다.
+
 ## 영상·PLY 전송 검증
 
 2026-11-16 개발 환경에서 확인한 내용입니다.
