@@ -75,7 +75,7 @@ export function TourOverlay({ title, files, onClose }: Props) {
       <div className="min-h-0 flex-1">
         <ViewerBoundary>
           <Suspense fallback={<p className="grid h-full place-items-center text-caption text-muted-foreground">뷰어를 준비하는 중…</p>}>
-            <TourViewer ply={files.ply} collision={files.collision} fill ariaLabel={`${title} 3D 장면`} />
+            <TourViewer key={files.ply.url} ply={files.ply} collision={files.collision} fill ariaLabel={`${title} 3D 장면`} />
           </Suspense>
         </ViewerBoundary>
       </div>

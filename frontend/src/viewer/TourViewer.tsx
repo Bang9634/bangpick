@@ -31,6 +31,7 @@ function useTouchDevice() {
  */
 export default function TourViewer({ ply, collision = null, fill = false, ariaLabel = '3D 장면' }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
+  const frameRef = useRef<HTMLDivElement>(null)
   const engineRef = useRef<ViewerEngine | null>(null)
   const [status, setStatus] = useState('3D 장면을 내려받고 있습니다…')
   const [collisionState, setCollisionState] = useState<CollisionState>('none')
@@ -39,7 +40,8 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
 
   useEffect(() => {
     const host = hostRef.current
-    if (!host) return
+    const frame = frameRef.current
+    if (!host || !frame) return
     // 파일이 바뀌면 부모가 key로 다시 마운트한다. 여기서는 한 번 열고 닫는 것만 다룬다.
     const abort = new AbortController()
     let engine: ViewerEngine | null = null
@@ -48,7 +50,8 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
         // StrictMode처럼 열자마자 닫히면 엔진을 만들지 않는다.
         if (abort.signal.aborted) return 'none' as CollisionState
         try {
-          engine = new ViewerEngine(host)
+          // 전체 화면 투어는 화면 어디서든, 페이지 안 미리보기는 뷰어에 포커스가 있을 때만 이동 키를 받는다.
+          engine = new ViewerEngine(host, fill ? window : frame)
         } catch {
           throw new Error('WebGL2를 사용할 수 없습니다. 브라우저의 하드웨어 가속을 확인하세요.')
         }
@@ -57,14 +60,18 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
       })
       .then(state => { if (!abort.signal.aborted) { setCollisionState(state); setStatus('') } })
       .catch(error => {
-        if (!abort.signal.aborted) setStatus(error instanceof Error ? error.message : '3D 장면을 불러오지 못했습니다.')
+        if (abort.signal.aborted) return
+        // 실패하면 WebGL과 키 입력을 바로 놓아 준다.
+        engine?.dispose()
+        engineRef.current = null
+        setStatus(error instanceof Error ? error.message : '3D 장면을 불러오지 못했습니다.')
       })
     return () => {
       abort.abort()
       engineRef.current = null
       engine?.dispose()
     }
-  }, [ply, collision])
+  }, [ply, collision, fill])
 
   const ready = status === ''
   const toggleCollision = () => {
@@ -74,7 +81,8 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
   }
 
   return (
-    <div className={cn('relative overflow-hidden bg-black text-white', fill ? 'h-full' : 'h-[clamp(250px,56vh,560px)] rounded-sm')}>
+    <div ref={frameRef} tabIndex={fill ? undefined : 0} aria-label={fill ? undefined : `${ariaLabel}. 누른 뒤 W A S D로 이동합니다.`}
+      className={cn('relative overflow-hidden bg-black text-white outline-offset-2', fill ? 'h-full' : 'h-[clamp(250px,56vh,560px)] rounded-sm')}>
       <div ref={hostRef} className="size-full [&_canvas]:block [&_canvas]:touch-none" role="img" aria-label={ariaLabel} />
       {status && <p role="status" className="absolute inset-0 grid place-items-center p-6 text-center text-caption">{status}</p>}
       {ready && (
@@ -94,7 +102,7 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
           </div>
           <p className="pointer-events-none absolute right-3 bottom-3 max-w-[60%] text-right text-fine text-white/70">
             {touch ? '조이패드로 이동 · 화면을 끌어 둘러보기 · 두 손가락으로 확대'
-              : 'W A S D·방향키로 이동(Shift는 빠르게) · 끌어서 둘러보기 · 휠로 확대'}
+              : `${fill ? '' : '화면을 누른 뒤 '}W A S D·방향키로 이동(Shift는 빠르게) · 끌어서 둘러보기 · 휠로 확대`}
             {collisionState === 'failed' && <><br />이동 제한 데이터를 불러오지 못해 자유롭게 이동합니다.</>}
             {collisionState === 'none' && <><br />이동 제한 데이터가 없어 벽을 통과할 수 있습니다.</>}
           </p>
