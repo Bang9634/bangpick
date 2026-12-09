@@ -26,7 +26,7 @@ type DetailProps = {
  */
 export function ListingDetail({ listingId, onBack, backLabel = '돌아가기', shareHref }: DetailProps) {
   const queryClient = useQueryClient()
-  const { data: listing, error, isPending } = usePublicListing(listingId)
+  const { data: listing, error, isPending, refetch } = usePublicListing(listingId)
   const [transfer, setTransfer] = useState<Transfer | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   useEffect(() => () => abortRef.current?.abort(), [])
@@ -65,7 +65,7 @@ export function ListingDetail({ listingId, onBack, backLabel = '돌아가기', s
   return (
     <article className="space-y-5">
       {back}
-      <PhotoGallery photos={listing.photos} title={listing.title} />
+      <PhotoGallery photos={listing.photos} title={listing.title} onExpired={() => void refetch()} />
       <header className="space-y-1">
         <p className="text-caption text-muted-foreground">{listing.regionName ?? '지역 정보 없음'}</p>
         <h2 className="text-lead font-semibold">{listing.title}</h2>

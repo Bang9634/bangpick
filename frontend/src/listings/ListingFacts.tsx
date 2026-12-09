@@ -16,7 +16,7 @@ export function ListingFacts({ listing }: { listing: PublicListingDetail }) {
   const rooms = [l.roomCount === null ? null : `방 ${l.roomCount}`, l.bathroomCount === null ? null : `욕실 ${l.bathroomCount}`]
     .filter(Boolean).join(' · ')
   const direction = l.direction
-    ? `${directionLabels[l.direction] ?? l.direction}${l.directionBasis ? ` (${directionBasisLabels[l.directionBasis] ?? ''} 기준)` : ''}`
+    ? `${directionLabels[l.direction] ?? l.direction}${l.directionBasis ? ` (${directionBasisLabels[l.directionBasis] ?? l.directionBasis} 기준)` : ''}`
     : null
   const moveIn = l.moveInType === 'DATE' && l.moveInDate
     ? `${l.moveInDate.replaceAll('-', '.')} 이후`
