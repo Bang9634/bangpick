@@ -24,7 +24,7 @@ class MediaController {
         this.jobs = jobs;
     }
 
-    record UploadRequest(String contentType, Long sizeBytes) {}
+    record UploadRequest(String contentType, Long sizeBytes, UUID listingId) {}
     record LeaseRequest(UUID leaseId) {
         @Override public String toString() { return "LeaseRequest[redacted]"; }
     }
@@ -46,7 +46,8 @@ class MediaController {
     ResponseEntity<MediaJobs.Upload> start(@AuthenticationPrincipal MemberPrincipal principal,
                                           @RequestHeader(value = "Authorization", required = false) String token,
                                           @RequestBody UploadRequest request) {
-        return noStore(jobs.start(access.requireOwner(principal, token), request.contentType(), request.sizeBytes()));
+        return noStore(jobs.start(access.requireOwner(principal, token), request.contentType(), request.sizeBytes(),
+                request.listingId()));
     }
 
     @PostMapping("/media/jobs/{jobId}/input-complete")
@@ -64,7 +65,7 @@ class MediaController {
     }
 
     @PostMapping("/media/jobs/{jobId}/preview")
-    ResponseEntity<MediaJobs.Transfer> preview(@AuthenticationPrincipal MemberPrincipal principal,
+    ResponseEntity<MediaTransfer> preview(@AuthenticationPrincipal MemberPrincipal principal,
                                                 @RequestHeader(value = "Authorization", required = false) String token,
                                                 @PathVariable UUID jobId) {
         return noStore(jobs.preview(access.requireOwner(principal, token), jobId));
@@ -114,7 +115,7 @@ class MediaController {
     }
 
     @PostMapping("/internal/media/jobs/{jobId}/result-upload")
-    ResponseEntity<MediaJobs.Transfer> resultUpload(@RequestHeader(value = "Authorization", required = false) String token,
+    ResponseEntity<MediaTransfer> resultUpload(@RequestHeader(value = "Authorization", required = false) String token,
                                                      @PathVariable UUID jobId, @RequestBody ResultRequest request) {
         access.requireWorker(token);
         return noStore(jobs.startResult(jobId, request.leaseId(), request.sizeBytes()));
