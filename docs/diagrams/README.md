@@ -7,6 +7,7 @@
 | 전체 시스템 구성 | 서비스 설계의 구성 요소와 연결 | [PUML](system-overview.puml) | [SVG](system-overview.svg) | [PNG](system-overview.png) |
 | 업로드부터 투어 공개까지 | 서비스 설계의 재구성·검수·공개 | [PUML](reconstruction-flow.puml) | [SVG](reconstruction-flow.svg) | [PNG](reconstruction-flow.png) |
 | OCI 영상·PLY 전송 | 현재 개발 환경의 API 요청과 실제 파일 이동 | [PUML](oci-transfer-flow.puml) | [SVG](oci-transfer-flow.svg) | [PNG](oci-transfer-flow.png) |
+| 매물과 투어 버전 | 서비스 설계의 매물·작업·투어 버전 테이블 관계(미구현) | [PUML](listing-domain.puml) | [SVG](listing-domain.svg) | [PNG](listing-domain.png) |
 | 스토리지 의존성 경계 | 백엔드 코드의 인터페이스와 OCI 어댑터 | [PUML](storage-boundary.puml) | [SVG](storage-boundary.svg) | [PNG](storage-boundary.png) |
 
 ## 편집과 재생성
