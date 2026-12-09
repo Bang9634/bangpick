@@ -1,0 +1,131 @@
+import { apiJson, type ApiRequest, type ErrorMessages } from '@/lib/api/client'
+import type { JobErrorCode, JobStatus } from '@/media/api'
+import type { RoomType } from '../api'
+
+// contracts/README.md의 "매물과 투어 공개" 중 등록자 API를 따른다. 회원 세션과 CSRF를 쓴다.
+export type ListingStatus = 'DRAFT' | 'PUBLISHED' | 'HIDDEN'
+export type ReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+
+/** 소유자 본인에게만 오는 매물. 상세 주소와 정확한 좌표를 담는다. */
+export type OwnerListing = {
+  listingId: string
+  status: ListingStatus
+  title: string
+  description: string | null
+  address: string | null
+  regionName: string | null
+  latitude: number | null
+  longitude: number | null
+  depositWon: number | null
+  monthlyRentWon: number | null
+  areaM2: number | null
+  roomType: RoomType | null
+  publishedTourId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type EditableListing = Pick<OwnerListing, 'title' | 'description' | 'address' | 'regionName' | 'latitude'
+  | 'longitude' | 'depositWon' | 'monthlyRentWon' | 'areaM2' | 'roomType'>
+
+export type ListingJob = {
+  jobId: string
+  status: JobStatus
+  errorCode: JobErrorCode | null
+  attemptCount: number
+  createdAt: string
+}
+
+export type Tour = {
+  tourId: string
+  jobId: string
+  reviewStatus: ReviewStatus
+  createdAt: string
+  reviewedAt: string | null
+  approvedAt: string | null
+  published: boolean
+}
+
+const common: Omit<ErrorMessages, 'fallback'> = {
+  401: '다시 로그인하세요.',
+  403: '요청 권한을 확인하지 못했습니다. 새로고침한 뒤 다시 시도하세요.',
+  404: '매물을 찾을 수 없습니다. 삭제됐거나 다른 계정의 매물입니다.',
+  502: '스토리지 요청에 실패했습니다. 잠시 후 다시 시도하세요.',
+  503: '지금은 파일 처리 기능을 쓸 수 없습니다.',
+}
+
+function listingApi<T>(path: string, request: Omit<ApiRequest, 'csrf'>, messages: ErrorMessages): Promise<T> {
+  // 상태를 바꾸는 요청에만 CSRF 헤더를 붙인다.
+  const csrf = request.method === 'POST' || request.method === 'PATCH'
+  return apiJson<T>(`/listings${path}`, { ...request, csrf }, { ...common, ...messages })
+}
+
+const id = (value: string) => encodeURIComponent(value)
+
+export function createListing(title: string): Promise<OwnerListing> {
+  return listingApi('', { method: 'POST', payload: { title } }, {
+    400: '제목은 1~100자로 입력하세요.', fallback: '매물을 만들지 못했습니다.',
+  })
+}
+
+export function getMyListings(signal?: AbortSignal): Promise<OwnerListing[]> {
+  return listingApi('/mine', { signal }, { fallback: '내 매물을 불러오지 못했습니다.' })
+}
+
+export function getMyListing(listingId: string, signal?: AbortSignal): Promise<OwnerListing> {
+  return listingApi(`/${id(listingId)}`, { signal }, {
+    400: '매물 주소가 올바르지 않습니다.', fallback: '매물 정보를 불러오지 못했습니다.',
+  })
+}
+
+/** 바꾼 필드만 보낸다. null은 값을 지운다. */
+export function updateListing(listingId: string, changes: Partial<EditableListing>): Promise<OwnerListing> {
+  return listingApi(`/${id(listingId)}`, { method: 'PATCH', payload: changes }, {
+    400: '입력값을 확인하세요. 위도와 경도는 함께 입력해야 합니다.',
+    409: '지금 상태에서는 고칠 수 없습니다. 공개 중인 매물은 필수 정보를 지울 수 없고, 숨겨진 매물은 고칠 수 없습니다.',
+    fallback: '매물 정보를 저장하지 못했습니다.',
+  })
+}
+
+export function getListingJobs(listingId: string, signal?: AbortSignal): Promise<ListingJob[]> {
+  return listingApi(`/${id(listingId)}/jobs`, { signal }, { fallback: '영상 처리 목록을 불러오지 못했습니다.' })
+}
+
+export function getListingTours(listingId: string, signal?: AbortSignal): Promise<Tour[]> {
+  return listingApi(`/${id(listingId)}/tours`, { signal }, { fallback: '3D 결과 목록을 불러오지 못했습니다.' })
+}
+
+export function reviewTour(listingId: string, tourId: string, decision: 'approve' | 'reject'): Promise<Tour> {
+  return listingApi(`/${id(listingId)}/tours/${id(tourId)}/${decision}`, { method: 'POST' }, {
+    404: '3D 결과를 찾을 수 없습니다.',
+    409: decision === 'approve'
+      ? '반려한 결과는 다시 승인할 수 없거나, 숨겨진 매물입니다.'
+      : '공개 중인 결과는 반려할 수 없습니다. 공개를 내리거나 다른 결과를 먼저 공개하세요.',
+    fallback: decision === 'approve' ? '승인하지 못했습니다.' : '반려하지 못했습니다.',
+  })
+}
+
+export function publishListing(listingId: string, tourId: string): Promise<OwnerListing> {
+  return listingApi(`/${id(listingId)}/publish`, { method: 'POST', payload: { tourId } }, {
+    409: '공개하려면 필수 정보(제목·주소·지역명·위치·보증금·월세)와 승인한 3D 결과가 필요합니다.',
+    fallback: '공개하지 못했습니다.',
+  })
+}
+
+export function unpublishListing(listingId: string): Promise<OwnerListing> {
+  return listingApi(`/${id(listingId)}/unpublish`, { method: 'POST' }, {
+    409: '숨겨진 매물은 관리자만 되돌릴 수 있습니다.', fallback: '공개를 내리지 못했습니다.',
+  })
+}
+
+/** 공개 조건 중 매물 정보 쪽에서 빠진 항목. 백엔드 Listing.hasPublicationFields와 같은 기준이다. */
+export function missingPublicationFields(listing: OwnerListing): string[] {
+  const missing: string[] = []
+  if (!listing.title.trim()) missing.push('제목')
+  if (!listing.address) missing.push('상세 주소')
+  if (!listing.regionName) missing.push('지역명')
+  if (listing.latitude === null || listing.longitude === null) missing.push('지도 위치')
+  if (listing.depositWon === null) missing.push('보증금')
+  if (listing.monthlyRentWon === null) missing.push('월세')
+  return missing
+}

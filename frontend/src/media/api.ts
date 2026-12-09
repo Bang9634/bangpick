@@ -3,6 +3,8 @@ import { apiJson, type ApiRequest } from '@/lib/api/client'
 export type Transfer = { url: string; method: 'GET' | 'PUT'; expiresAt: string; sizeBytes: number }
 export type JobStatus = 'UPLOADING' | 'QUEUED' | 'PROCESSING' | 'RESULT_READY' | 'FAILED'
 export type Job = { jobId: string; status: JobStatus }
+/** 원본 영상 최대 크기(계약: 512 MiB). 백엔드도 URL 발급 때 다시 검사한다. */
+export const MAX_SOURCE_BYTES = 512 * 1024 * 1024
 export type JobErrorCode =
   | 'INPUT_DOWNLOAD_FAILED' | 'PROCESSING_FAILED' | 'INSUFFICIENT_REGISTERED_IMAGES' | 'LEASE_EXPIRED'
 /** GET /api/media/jobs/{jobId} 응답. 다른 응답은 Job 형식만 반환한다. */
@@ -41,9 +43,13 @@ function videoContentType(file: File): string {
 }
 
 // 저장 확인만 실패했을 때 영상을 다시 보내지 않고 확인 요청만 재시도할 수 있다.
-export async function uploadSourceVideo(token: string | null, file: File, signal?: AbortSignal): Promise<string> {
+// listingId를 주면 등록자 본인 매물의 작업으로 만든다(회원 세션 전용).
+export async function uploadSourceVideo(token: string | null, file: File, signal?: AbortSignal,
+  listingId?: string): Promise<string> {
   const { jobId, transfer } = await requestMedia<Started>(token, '', {
-    method: 'POST', payload: { sizeBytes: file.size, contentType: videoContentType(file) }, signal,
+    method: 'POST',
+    payload: { sizeBytes: file.size, contentType: videoContentType(file), ...(listingId ? { listingId } : {}) },
+    signal,
   })
   await objectTransfer(transfer, 'PUT', file, signal)
   return jobId

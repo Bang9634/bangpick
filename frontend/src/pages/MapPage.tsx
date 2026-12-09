@@ -2,11 +2,12 @@ import { useCallback, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { boundsParam, MAX_PUBLIC_LISTINGS, type Bounds } from '@/listings/api'
+import { kakaoAppKey } from '@/listings/kakao'
 import { ListingMap } from '@/listings/ListingMap'
 import { ListingDetail, ListingList } from '@/listings/ListingPanel'
 import { usePublicListings } from '@/listings/usePublicListings'
 
-const appKey = import.meta.env.VITE_KAKAO_MAP_APP_KEY?.trim() ?? ''
+const appKey = kakaoAppKey
 /** 키가 없을 때 쓰는 대한민국 전체 범위. 지도 없이 목록과 상세·투어 흐름을 확인할 수 있다. */
 const koreaBbox = boundsParam({ minLng: 124.5, minLat: 33, maxLng: 132, maxLat: 38.7 })
 
