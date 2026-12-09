@@ -1,10 +1,11 @@
 import { Check, ChevronLeft, Circle } from 'lucide-react'
-import type { ReactNode } from 'react'
-import { Link, useParams } from 'react-router'
+import { useState, type ReactNode } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
 import { RequireMember } from '@/auth/RequireMember'
 import { Button } from '@/components/ui/button'
 import { missingPublicationFields, type OwnerListing } from '@/listings/owner/api'
-import { useListingTours, useMyListing, usePublishListing, useUnpublishListing } from '@/listings/owner/hooks'
+import { useDeleteListing, useListingTours, useMyListing, usePublishListing, useUnpublishListing } from '@/listings/owner/hooks'
+import { PhotosSection } from '@/listings/owner/PhotosSection'
 import { ListingInfoForm } from '@/listings/owner/ListingInfoForm'
 import { ScenesSection } from '@/listings/owner/ScenesSection'
 import { formatDateTime } from '@/listings/owner/labels'
@@ -45,12 +46,46 @@ function ManageListing() {
               {/* 입력칸은 저장 응답으로만 다시 맞춘다. 공개 상태가 바뀌어도 입력 중인 내용은 유지된다. */}
               <ListingInfoForm listing={listing} />
             </Section>
-            <Section step={2} title="방 영상과 3D 결과" description="영상을 올리면 3D 결과가 만들어집니다. 결과를 직접 확인하고 승인한 것만 공개할 수 있습니다.">
+            <Section step={2} title="사진" description="방문자가 매물을 고를 때 먼저 보는 사진입니다. 첫 번째 사진이 대표 사진입니다.">
+              <PhotosSection listing={listing} />
+            </Section>
+            <Section step={3} title="방 영상과 3D 결과" description="영상을 올리면 3D 결과가 만들어집니다. 결과를 직접 확인하고 승인한 것만 공개할 수 있습니다.">
               <ScenesSection listing={listing} />
             </Section>
+            {listing.status === 'DRAFT' && <DeleteListing listingId={listing.listingId} />}
           </>
         )}
     </main>
+  )
+}
+
+/** 비공개 매물만 지울 수 있다. 지우면 되돌릴 수 없으므로 한 번 더 확인한다. */
+function DeleteListing({ listingId }: { listingId: string }) {
+  const navigate = useNavigate()
+  const remove = useDeleteListing(listingId)
+  const [confirming, setConfirming] = useState(false)
+  return (
+    <section aria-labelledby="delete-title" className="mt-16 rounded-lg border border-destructive/30 p-6">
+      <h2 id="delete-title" className="text-body font-semibold">매물 삭제</h2>
+      <p className="mt-1 text-caption text-muted-foreground">
+        지운 매물은 다시 볼 수 없고 사진도 함께 지워집니다. 공개 중인 매물은 공개를 내린 뒤 지울 수 있습니다.
+      </p>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {confirming ? (
+          <>
+            <span className="text-caption">정말 지울까요?</span>
+            <Button variant="destructive" size="sm" disabled={remove.isPending}
+              onClick={() => remove.mutate(undefined, { onSuccess: () => navigate('/my/listings', { replace: true }) })}>
+              {remove.isPending ? '지우는 중…' : '지우기'}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>취소</Button>
+          </>
+        ) : (
+          <Button variant="destructive" size="sm" onClick={() => setConfirming(true)}>매물 삭제</Button>
+        )}
+      </div>
+      {remove.error && <p role="alert" className="mt-2 text-caption text-destructive">{remove.error.message}</p>}
+    </section>
   )
 }
 

@@ -43,3 +43,26 @@ export function formatArea(areaM2: number | null): string | null {
   if (areaM2 === null) return null
   return `${areaM2.toLocaleString('ko-KR')}㎡ (약 ${(areaM2 / squareMetersPerPyeong).toFixed(1)}평)`
 }
+
+// 상세 항목 코드의 표시 이름. 코드 목록은 계약(결정 0011)과 같다.
+export const optionLabels: Record<string, string> = {
+  REFRIGERATOR: '냉장고', WASHER: '세탁기', AIR_CONDITIONER: '에어컨', BED: '침대', WARDROBE: '옷장', DESK: '책상',
+  TV: 'TV', INDUCTION: '인덕션', GAS_RANGE: '가스레인지', MICROWAVE: '전자레인지', ELEVATOR: '엘리베이터', CCTV: 'CCTV',
+  DOOR_SECURITY: '현관 보안', INTERPHONE: '인터폰', INTERNET: '인터넷', VERANDA: '베란다', PARKING_LOT: '주차장',
+}
+export const feeItemLabels: Record<string, string> = {
+  WATER: '수도', ELECTRICITY: '전기', GAS: '가스', INTERNET: '인터넷', TV: 'TV', CLEANING: '청소', HEATING: '난방',
+}
+export const directionLabels: Record<string, string> = {
+  N: '북향', NE: '북동향', E: '동향', SE: '남동향', S: '남향', SW: '남서향', W: '서향', NW: '북서향',
+}
+export const directionBasisLabels: Record<string, string> = { MAIN_ROOM: '안방', LIVING_ROOM: '거실', ENTRANCE: '현관' }
+export const heatingLabels: Record<string, string> = { INDIVIDUAL: '개별난방', CENTRAL: '중앙난방', DISTRICT: '지역난방' }
+export const moveInLabels: Record<string, string> = { IMMEDIATE: '즉시 입주', NEGOTIABLE: '협의 가능', DATE: '날짜 지정' }
+
+/** 층 표시. 지하는 B1처럼 쓴다. */
+export function formatFloor(floor: number | null, totalFloors: number | null): string | null {
+  if (floor === null && totalFloors === null) return null
+  const current = floor === null ? '?' : floor < 0 ? `B${-floor}` : `${floor}`
+  return totalFloors === null ? `${current}층` : `${current}층 / ${totalFloors}층`
+}
