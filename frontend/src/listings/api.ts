@@ -27,7 +27,35 @@ export type PublicListing = {
   roomCount: number | null
   areaM2: number | null
 } & PriceFields
-export type PublicListingDetail = PublicListing & { description: string | null }
+export type PublicPhoto = { photoId: string; transfer: Transfer }
+
+/**
+ * 방문자 상세. 상세 주소·건물명·정확한 좌표는 없고, 사용승인일은 연도만 온다.
+ * 값이 null이면 등록자가 입력하지 않은 것(미확인)이다.
+ */
+export type PublicListingDetail = PublicListing & {
+  description: string | null
+  maintenanceFeeWon: number | null
+  maintenanceIncluded: string[]
+  supplyAreaM2: number | null
+  floor: number | null
+  totalFloors: number | null
+  bathroomCount: number | null
+  direction: string | null
+  directionBasis: string | null
+  approvalYear: number | null
+  parkingAvailable: boolean | null
+  heatingType: string | null
+  moveInType: string | null
+  moveInDate: string | null
+  minContractMonths: number | null
+  petsAllowed: boolean | null
+  moveInRegistration: boolean | null
+  jeonseLoanAvailable: boolean | null
+  options: string[]
+  /** 대표 사진부터 순서대로. 5분 읽기 URL이다. */
+  photos: PublicPhoto[]
+}
 export type PublicTour = { tourId: string; transfer: Transfer }
 
 /** 지도 범위. 백엔드는 지수 표기와 소수 12자리 초과를 거부하므로 고정 소수로 보낸다. */
