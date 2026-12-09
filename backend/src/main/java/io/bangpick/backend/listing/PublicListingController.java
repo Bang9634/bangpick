@@ -1,5 +1,6 @@
 package io.bangpick.backend.listing;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
@@ -15,20 +16,24 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @ConditionalOnProperty(name = "bangpick.auth.enabled", havingValue = "true")
 class PublicListingController {
+    /** 지도 목록. 거래 조건 요약만 담고 상세 항목·사진은 상세 응답에만 둔다. */
     record PublicListing(UUID listingId, String title, String regionName, BigDecimal approxLatitude,
-                         BigDecimal approxLongitude, Long depositWon, Long monthlyRentWon, BigDecimal areaM2,
-                         Listing.RoomType roomType) {
+                         BigDecimal approxLongitude, Listing.PropertyType propertyType,
+                         Listing.TransactionType transactionType, Listing.RoomStructure roomStructure,
+                         Long salePriceWon, Long depositWon, Long monthlyRentWon, BigDecimal areaM2) {
         static PublicListing of(Listing l) {
+            Listing.Details d = l.details();
             return new PublicListing(l.id(), l.title(), l.regionName(), l.approxLatitude(), l.approxLongitude(),
-                    l.depositWon(), l.monthlyRentWon(), l.areaM2(), l.roomType());
+                    d.propertyType(), d.transactionType(), d.roomStructure(), d.salePriceWon(), d.depositWon(),
+                    d.monthlyRentWon(), d.areaM2());
         }
     }
+    /** 상세. 상세 항목은 펼쳐서 내보내며 상세 주소·건물명·정확한 좌표는 넣지 않는다. */
     record PublicListingDetail(UUID listingId, String title, String regionName, BigDecimal approxLatitude,
-                               BigDecimal approxLongitude, Long depositWon, Long monthlyRentWon, BigDecimal areaM2,
-                               Listing.RoomType roomType, String description) {
+                               BigDecimal approxLongitude, String description, @JsonUnwrapped Listing.Details details) {
         static PublicListingDetail of(Listing l) {
-            return new PublicListingDetail(l.id(), l.title(), l.regionName(), l.approxLatitude(),
-                    l.approxLongitude(), l.depositWon(), l.monthlyRentWon(), l.areaM2(), l.roomType(), l.description());
+            return new PublicListingDetail(l.id(), l.title(), l.regionName(), l.approxLatitude(), l.approxLongitude(),
+                    l.description(), l.details());
         }
     }
 
