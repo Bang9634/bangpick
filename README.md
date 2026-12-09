@@ -36,7 +36,7 @@ bangpick은 **3D Gaussian Splatting으로 재구성한 실내 공간과 부동�
 
 ## 시스템 구성
 
-![bangpick 시스템 구성도](docs/diagrams/system-overview.svg)
+![bangpick 시스템 구성도](docs/diagrams/system-overview.png)
 
 그림은 목표 구조입니다. 백엔드는 매물·권한·작업 상태를 관리하고, 원본 영상과 투어 파일은 오브젝트 스토리지에 보관합니다. 독립된 GPU Worker가 재구성을 수행하며 브라우저는 공개된 결과를 불러와 렌더링합니다. 파일 전송은 백엔드의 허가를 거칩니다.
 

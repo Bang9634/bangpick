@@ -7,7 +7,7 @@
 | [시스템 설계](architecture.md) | 구성 요소의 책임, 투어 설계와 실제 OCI 전송 흐름 |
 | [개발 안내](development.md) | 현재 구현 상태, 검증 결과, 구성 요소별 실행 안내 |
 | [서비스 간 계약](../contracts/README.md) | API 경로·요청·응답·상태·오류 |
-| [시각 자료](diagrams/README.md) | 그림 원본·SVG·PNG와 재생성 방법 |
+| [시각 자료](diagrams/README.md) | 그림 원본·PNG와 재생성 방법 |
 | [기술 결정](decisions/README.md) · [실험 기록](experiments/README.md) | 선택의 이유와 검증 근거·한계 |
 | [협업 안내](../CONTRIBUTING.md) · [AI 작업 지침](../AGENTS.md) | 팀의 리뷰 절차와 에이전트 작업 규칙 |
 
