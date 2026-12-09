@@ -1,0 +1,72 @@
+@startuml listing-domain
+' 결정 0009의 목표 테이블 관계(클래스 다이어그램으로 표현한 ER). 아직 구현되지 않았다.
+' 파란색은 새로 추가할 테이블, 회색은 기존 테이블이다. 컬럼은 관계와 상태에 필요한 것만 적는다.
+
+skinparam defaultFontSize 13
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam roundCorner 10
+skinparam ArrowColor #64748b
+skinparam ArrowFontSize 11
+skinparam ArrowFontColor #475569
+skinparam ClassBorderColor #cbd5e1
+skinparam ClassBackgroundColor #f8fafc
+skinparam ClassHeaderBackgroundColor #f1f5f9
+skinparam ClassAttributeFontColor #334155
+skinparam LegendBorderColor #e2e8f0
+skinparam LegendBackgroundColor white
+skinparam LegendFontColor #475569
+skinparam LegendFontSize 12
+hide circle
+hide methods
+hide empty members
+
+title
+  <size:23>bangpick | 매물과 투어 버전</size>
+  <size:14><color:#475569>목표 설계 · 결정 0009 · 2026-12-09</color></size>
+end title
+
+class "members" as members {
+  id
+  role : USER | ADMIN
+}
+
+class "listings" as listings #back:eff6ff;line:60a5fa {
+  id
+  owner_id
+  status : DRAFT | PUBLISHED | HIDDEN
+  title · 가격 · 면적 · 방 형태
+  address · latitude · longitude <color:#b91c1c>· 비공개</color>
+  approx_latitude · approx_longitude · region_name
+  published_tour_id
+}
+
+class "media_jobs" as jobs {
+  id
+  owner_id
+  <b>listing_id</b> <color:#475569>· 추가, 기존 행은 NULL</color>
+  status : … RESULT_READY
+  result_key
+}
+
+class "listing_tours" as tours #back:eff6ff;line:60a5fa {
+  id
+  listing_id
+  job_id <color:#475569>· 작업당 하나, 결과 키는 작업에서 읽음</color>
+  review_status : PENDING | APPROVED | REJECTED
+  reviewed_by · reviewed_at · approved_at
+  <color:#475569>시작 카메라 · 이동 가능 영역: 형식 결정 후</color>
+}
+
+members "1" -- "0..*" listings : 등록
+members "0..1" .. "0..*" jobs : 소유\n외래 키 없음
+listings "0..1" -- "0..*" jobs : 재구성 시도
+jobs "1" -- "0..1" tours : RESULT_READY 시 생성
+listings "1" -- "0..*" tours : 검수 대상
+listings "0..1" --> "0..1" tours : 공개 버전\n(APPROVED만)
+
+legend bottom
+  방문자 API는 PUBLISHED 매물의 공개 버전만 조회하고, 상세 주소·정확한 좌표 대신 지역명·근사 좌표를 반환함
+  점선: 개발 토큰 모드의 작업 소유자는 회원이 아니므로 외래 키를 두지 않음
+endlegend
+@enduml

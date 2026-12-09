@@ -75,6 +75,64 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 
 새 코드 추가 시 Worker 생성 코드·백엔드 허용 목록·이 계약·테스트를 함께 확인합니다. 브라우저에 표시할 안내 문구와 후속 조치는 코드와 구분합니다.
 
+## 매물과 투어 공개
+
+> **아직 구현되지 않은 계약입니다.** [결정 0009](../docs/decisions/0009-listing-tour-versions.md)에 따라 구현할 형식이며, 구현할 때 이 절을 실제 동작에 맞춰 갱신합니다.
+
+등록자·관리자 API는 Google 로그인을 켠 환경(`BANGPICK_AUTH_ENABLED=true`)에서만 제공합니다. 회원 세션으로 인증하고 매물 소유자를 확인하며, 상태를 바꾸는 요청에는 기존처럼 CSRF 토큰이 필요합니다. 로그인을 끈 개발 토큰 모드의 작업 소유자는 회원이 아니므로 매물을 가질 수 없습니다. 방문자 API(`/api/public/**`)는 로그인 없이 호출하며 공개 매물만 다룹니다. 관리자 API는 `/api/admin/**`의 기존 역할 확인을 따릅니다. Worker API와 처리 명령 인터페이스는 바뀌지 않습니다.
+
+| 호출자 | HTTP·경로 | 요청 JSON | 성공 응답 |
+| --- | --- | --- | --- |
+| 등록자 | `POST /api/listings` | `{title}` | `ownerListing` (`DRAFT`) |
+| 등록자 | `GET /api/listings/mine` | 본문 없음 | `[ownerListing]` |
+| 등록자 | `GET /api/listings/{listingId}` | 본문 없음 | `ownerListing` |
+| 등록자 | `PATCH /api/listings/{listingId}` | `ownerListing`의 수정 가능 필드 일부 | `ownerListing` |
+| 등록자 | `POST /api/media/jobs` | `{contentType, sizeBytes, listingId?}` | `{jobId, transfer}` (기존과 같음) |
+| 등록자 | `GET /api/listings/{listingId}/jobs` | 본문 없음 | `[{jobId, status, errorCode, attemptCount, createdAt}]` |
+| 등록자 | `GET /api/listings/{listingId}/tours` | 본문 없음 | `[tour]` |
+| 등록자 | `POST /api/listings/{listingId}/tours/{tourId}/approve` | 본문 없음 | `tour` |
+| 등록자 | `POST /api/listings/{listingId}/tours/{tourId}/reject` | 본문 없음 | `tour` |
+| 등록자 | `POST /api/listings/{listingId}/publish` | `{tourId}` | `ownerListing` (`PUBLISHED`) |
+| 등록자 | `POST /api/listings/{listingId}/unpublish` | 본문 없음 | `ownerListing` (`DRAFT`) |
+| 관리자 | `POST /api/admin/listings/{listingId}/hide` | 본문 없음 | `{listingId, status}` (`HIDDEN`) |
+| 관리자 | `POST /api/admin/listings/{listingId}/unhide` | 본문 없음 | `{listingId, status}` (`DRAFT`) |
+| 방문자 | `GET /api/public/listings?bbox=minLng,minLat,maxLng,maxLat` | 본문 없음 | `[publicListing]` (최대 200개) |
+| 방문자 | `GET /api/public/listings/{listingId}` | 본문 없음 | `publicListing` + `description` |
+| 방문자 | `POST /api/public/listings/{listingId}/tour` | 본문 없음 | `{tourId, transfer}` |
+
+### 응답 형식
+
+- `ownerListing`은 `{listingId, status, title, description, address, regionName, latitude, longitude, depositWon, monthlyRentWon, areaM2, roomType, publishedTourId, createdAt, updatedAt}`입니다. `listingId`, `status`, `publishedTourId`, 시각 필드는 수정할 수 없습니다. 금액은 원 단위 정수, `roomType`은 `ONE_ROOM`·`TWO_ROOM`·`OFFICETEL`·`OTHER` 중 하나입니다. 상세 주소와 정확한 좌표는 소유자 본인의 응답에만 담깁니다. 관리자 응답에도 넣지 않습니다.
+- `tour`는 `{tourId, jobId, reviewStatus, createdAt, reviewedAt, approvedAt, published}`입니다. 등록자는 결과를 기존 `POST /api/media/jobs/{jobId}/preview`로 미리 봅니다.
+- `publicListing`은 `{listingId, title, regionName, approxLatitude, approxLongitude, depositWon, monthlyRentWon, areaM2, roomType}`입니다. 상세 주소, 정확한 좌표, 소유자 ID, 작업 ID, 저장 키는 넣지 않습니다.
+- 작업 목록의 `errorCode`·`attemptCount`는 기존 `GET /api/media/jobs/{jobId}`와 같은 규칙으로 채웁니다.
+- 시각은 ISO 8601입니다. 목록은 `createdAt` 내림차순입니다. 방문자 목록은 `listingId` 순으로 최대 200개를 반환합니다.
+- 방문자 `tour`의 `transfer`는 기존 형식이며 5분 읽기 URL입니다. 이 경로는 회원과 무관한 읽기 권한만 발급하므로 CSRF 검사에서 제외합니다.
+- 이 절의 모든 응답에는 `Cache-Control: no-store`가 붙습니다. 숨김·공개 해제 뒤 공유 캐시에 매물 정보가 남지 않게 하기 위함입니다.
+
+### 위치 공개
+
+근사 좌표는 정확한 좌표의 위도·경도를 각각 0.01° 격자 칸의 중심(`floor(값 / 0.01) × 0.01 + 0.005`)으로 바꾼 값이며, 좌표를 저장하거나 바꿀 때 함께 저장합니다. 방문자 목록의 `bbox` 포함 여부, 정렬, 200개 선택은 모두 저장된 근사 좌표로만 판단합니다. 정확한 좌표로 필터링하면 `bbox`를 좁혀 가며 실제 위치를 역추적할 수 있기 때문입니다. 같은 칸 안의 매물은 정확한 좌표와 관계없이 어떤 `bbox`에서도 같은 결과를 내야 합니다.
+
+### 상태와 전환
+
+| 매물 상태 | 등록자 `PATCH` | `publish` | `unpublish` | 관리자 `hide` | 관리자 `unhide` |
+| --- | --- | --- | --- | --- | --- |
+| `DRAFT` | 허용 | 조건 충족 시 `PUBLISHED` | 현재 값 반환 | `HIDDEN` | `409` |
+| `PUBLISHED` | 허용, 공개 필수 필드 삭제는 `409` | 공개 버전 교체 | `DRAFT` | `HIDDEN` | `409` |
+| `HIDDEN` | `409` | `409` | `409` | 현재 값 반환 | `DRAFT` |
+
+- **공개 조건:** 제목·상세 주소·지역명·좌표·보증금·월세가 있고, `tourId`가 같은 매물의 `APPROVED` 버전이어야 합니다.
+- **불변 조건:** `PUBLISHED`이면 `publishedTourId`가 같은 매물의 `APPROVED` 버전이고, `DRAFT`·`HIDDEN`이면 `null`입니다. `unpublish`와 `hide`는 `publishedTourId`를 비웁니다.
+- **동시 요청:** 매물·투어 상태를 바꾸는 요청은 매물 행을 먼저 잠그고 투어 행을 잠근 뒤 조건을 확인합니다. 그래서 `publish`와 `hide`, `publish`와 `reject`는 순서대로 적용되며 나중에 커밋한 쪽이 불변 조건을 깨지 않습니다. 같은 매물에 서로 다른 `publish`가 겹치면 나중에 커밋한 버전이 공개됩니다.
+- **숨김 중:** 진행 중인 작업은 계속 처리되고 투어 버전도 생성됩니다. 등록자의 승인·반려·공개는 `409`이며 미리보기는 허용합니다.
+- **작업 생성:** `listingId`가 있으면 등록자 본인의 `HIDDEN`이 아닌 매물이어야 합니다. 개발 토큰 모드에서 `listingId`를 보내면 `400`입니다. 생략하면 기존 개발 경로처럼 매물 없이 만듭니다.
+- **투어 버전:** 매물에 연결된 작업이 `RESULT_READY`가 되는 트랜잭션에서 `PENDING`으로 하나 만듭니다. 작업당 하나이므로 완료 보고를 다시 호출해도 중복되지 않습니다. 결과 파일은 작업의 결과 키를 그대로 쓰며, `RESULT_READY` 이후 작업의 결과 키는 바뀌지 않습니다. 재처리는 새 작업과 새 투어 버전입니다.
+- **검수:** `PENDING → APPROVED | REJECTED`이고, `APPROVED`는 공개 중이 아닐 때만 `REJECTED`로 바꿀 수 있습니다. `REJECTED`는 최종 상태입니다. 다시 공개하려면 새 영상을 올려 새 작업을 만듭니다. 같은 상태로의 요청은 현재 값을 반환하고 시각을 바꾸지 않습니다. `reviewedAt`은 마지막 검수 시각, `approvedAt`은 처음 승인한 시각입니다. 원본 보관 기한은 현재 `APPROVED`인 버전의 `approvedAt`만 기준으로 하며, 반려되거나 승인이 취소된 버전의 원본에는 적용하지 않습니다.
+- **경로 확인:** 중첩 경로는 `tourId`와 `listingId`를 함께 조건으로 조회합니다. 투어가 그 매물에 속하지 않거나, 매물이 본인 소유가 아니거나, 없으면 모두 `404`입니다.
+- **방문자 투어:** 매물이 `PUBLISHED`이고 공개 버전이 `APPROVED`일 때만 URL을 발급합니다. 백엔드는 URL을 만든 뒤 상태를 다시 확인하고, 그사이 공개 해제·숨김이 커밋됐으면 만든 URL을 회수하고 `404`를 반환합니다. 재확인 이후의 숨김은 발급보다 나중에 일어난 것으로 봅니다. 이미 발급한 URL은 만료까지 유효합니다.
+- **상태 코드:** 요청 형식 오류 `400`, 세션 없는 조회 `401`, 관리자가 아닌 회원의 관리자 API와 CSRF 실패 `403`, 없는 매물·남의 매물·공개되지 않은 매물의 방문자 조회 `404`, 위 표의 상태 충돌 `409`, 스토리지 오류 `502`입니다. 세션이 없는 상태 변경 요청은 CSRF 검사가 먼저 실패해 `403`일 수 있습니다. 백엔드에 스토리지가 설정되지 않은 환경(`BANGPICK_MEDIA_ENABLED=false`)에서 방문자 `tour`는 `503`입니다.
+
 ## 로컬 처리 명령 인터페이스
 
 Worker의 `process-next`는 신뢰할 수 있는 로컬 명령을 작업 폴더에서 실행합니다. 환경 변수 `BANGPICK_INPUT_VIDEO`는 다운로드한 원본 영상의 절대 경로, `BANGPICK_OUTPUT_PLY`는 이번 점유 ID 전용 `room.ply`의 절대 경로입니다. 명령은 파일 쓰기를 완료하고 종료 코드 0을 반환해야 Worker가 결과 업로드를 시작합니다. Worker API 토큰은 처리 명령에 전달하지 않습니다. 명령 실패나 결과 누락은 자동 재시도 없는 처리 실패로 보고하며, 업로드 이후 오류는 자동 재대기시키지 않습니다.
