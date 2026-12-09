@@ -18,12 +18,26 @@ npm run build
 | `src/app/` | 라우터(React Router), Provider, 공통 레이아웃 |
 | `src/lib/api/client.ts` | `/api` 공통 요청(CSRF 헤더, `no-store`, 상태 코드별 `ApiError`) |
 | `src/auth/`, `src/media/` | 기능별 API 함수와 훅. 화면은 이 모듈을 호출만 합니다 |
-| `src/pages/` | 라우트에 연결하는 화면 |
+| `src/pages/` | 라우트에 연결하는 화면. 소개 화면 그림은 `src/pages/home/` |
 | `src/components/ui/` | shadcn/ui 컴포넌트. `npx shadcn add <이름>`으로 추가합니다 |
 | `src/mocks/` | MSW handler(개발 서버 전용) |
 | `src/dev/` | `/_dev` 개발 테스트 페이지(운영 빌드 제외) |
 
-서버 상태는 TanStack Query로 관리합니다. 스타일은 Tailwind CSS v4와 shadcn/ui(`base-nova`, Base UI 기반) 기본 테마이며 `src/index.css`의 CSS 변수가 디자인 토큰입니다. 경로 별칭 `@/`는 `src/`를 가리킵니다.
+서버 상태는 TanStack Query로 관리합니다. 스타일은 Tailwind CSS v4와 shadcn/ui(`base-nova`, Base UI 기반)이며, 루트 [`DESIGN.md`](../DESIGN.md)를 옮긴 `src/index.css`의 CSS 변수가 디자인 토큰입니다. 경로 별칭 `@/`는 `src/`를 가리킵니다.
+
+## 화면 구조
+
+| 경로 | 화면 | 접근 | 상태 |
+| --- | --- | --- | --- |
+| `/` | 소개 | 누구나 | 구현 |
+| `/map` | 지도와 매물 정보 | 누구나 | 구현 |
+| `/listings/:listingId` | 매물 상세(공유 링크) | 누구나 | 구현 |
+| `/my/listings` | 내 매물 | 로그인 | 자리만 있음 |
+| `/my/listings/new` | 매물 등록 | 로그인 | 자리만 있음 |
+| `/my/listings/:listingId` | 매물 관리(영상·검수·공개) | 로그인 | 자리만 있음 |
+| `/admin/listings` | 매물 숨김 관리 | 관리자 | 자리만 있음 |
+
+로그인·관리자 확인(`src/auth/RequireMember.tsx`)은 화면 표시용이며 실제 권한은 백엔드가 검사합니다. 3D 투어는 뷰어를 다시 구현할 예정이라 아직 별도 경로 없이 상세 화면의 전체 화면 오버레이로 엽니다. mock 모드에서는 `/?mockLogin=USER` 또는 `/?mockLogin=ADMIN`으로 로그인 상태를 바꿔 확인합니다.
 
 ## 방문자 지도
 

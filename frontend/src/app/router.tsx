@@ -1,5 +1,5 @@
 import { createBrowserRouter, type RouteObject } from 'react-router'
-import { HomePage } from '@/pages/HomePage'
+import { HomePage } from '@/pages/home/HomePage'
 import { NotFoundPage, RouteErrorPage } from '@/pages/ErrorPages'
 import { RootLayout } from './RootLayout'
 
@@ -24,6 +24,14 @@ export function createRouter() {
         { index: true, Component: HomePage },
         // 지도 SDK와 매물 화면은 지도에 들어올 때만 내려받는다.
         { path: 'map', lazy: { Component: async () => (await import('@/pages/MapPage')).MapPage } },
+        { path: 'listings/:listingId', lazy: { Component: async () => (await import('@/pages/ListingPage')).ListingPage } },
+        // 등록자·관리자 화면. 지금은 접근 확인과 자리만 있고 화면은 이후 작업에서 채운다.
+        { path: 'my/listings', children: [
+          { index: true, lazy: { Component: async () => (await import('@/pages/owner/OwnerPages')).MyListingsPage } },
+          { path: 'new', lazy: { Component: async () => (await import('@/pages/owner/OwnerPages')).NewListingPage } },
+          { path: ':listingId', lazy: { Component: async () => (await import('@/pages/owner/OwnerPages')).ManageListingPage } },
+        ] },
+        { path: 'admin/listings', lazy: { Component: async () => (await import('@/pages/owner/OwnerPages')).AdminListingsPage } },
         ...devRoutes,
         { path: '*', Component: NotFoundPage },
       ],
