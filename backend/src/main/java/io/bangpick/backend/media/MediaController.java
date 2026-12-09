@@ -25,6 +25,9 @@ class MediaController {
     }
 
     record UploadRequest(String contentType, Long sizeBytes, UUID listingId) {}
+    record CompleteRequest(UUID leaseId, Boolean skipCollision) {
+        @Override public String toString() { return "CompleteRequest[skipCollision=" + skipCollision + "]"; }
+    }
     record LeaseRequest(UUID leaseId) {
         @Override public String toString() { return "LeaseRequest[redacted]"; }
     }
@@ -65,7 +68,7 @@ class MediaController {
     }
 
     @PostMapping("/media/jobs/{jobId}/preview")
-    ResponseEntity<MediaTransfer> preview(@AuthenticationPrincipal MemberPrincipal principal,
+    ResponseEntity<MediaJobs.Preview> preview(@AuthenticationPrincipal MemberPrincipal principal,
                                                 @RequestHeader(value = "Authorization", required = false) String token,
                                                 @PathVariable UUID jobId) {
         return noStore(jobs.preview(access.requireOwner(principal, token), jobId));
@@ -123,9 +126,16 @@ class MediaController {
 
     @PostMapping("/internal/media/jobs/{jobId}/result-complete")
     ResponseEntity<MediaJobs.JobView> resultComplete(@RequestHeader(value = "Authorization", required = false) String token,
-                                                     @PathVariable UUID jobId, @RequestBody LeaseRequest request) {
+                                                     @PathVariable UUID jobId, @RequestBody CompleteRequest request) {
         access.requireWorker(token);
-        return noStore(jobs.finishResult(jobId, request.leaseId()));
+        return noStore(jobs.finishResult(jobId, request.leaseId(), Boolean.TRUE.equals(request.skipCollision())));
+    }
+
+    @PostMapping("/internal/media/jobs/{jobId}/collision-upload")
+    ResponseEntity<MediaTransfer> collisionUpload(@RequestHeader(value = "Authorization", required = false) String token,
+                                                  @PathVariable UUID jobId, @RequestBody ResultRequest request) {
+        access.requireWorker(token);
+        return noStore(jobs.startCollision(jobId, request.leaseId(), request.sizeBytes()));
     }
 
     private static <T> ResponseEntity<T> noStore(T body) {

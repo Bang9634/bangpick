@@ -505,6 +505,87 @@ class ListingFlowTests {
     }
 
     @Test
+    void workerAttachesAnOptionalCollisionFileThatPreviewAndToursReturn() throws Exception {
+        var owner = session(member("USER"));
+        String listing = createListing(owner, "충돌 파일 매물");
+        String job = startClaimedJob(owner, listing);
+        String workerJob = "/api/internal/media/jobs/" + job;
+        String lease = jdbc.queryForObject("SELECT lease_id FROM media_jobs WHERE id = ?", String.class, job).trim();
+        // 결과 업로드 권한 전에는 충돌 파일을 받을 수 없다.
+        worker(409, workerJob + "/collision-upload", Map.of("leaseId", lease, "sizeBytes", 30));
+        String resultUrl = worker(200, workerJob + "/result-upload", Map.of("leaseId", lease, "sizeBytes", 80))
+                .path("url").asString();
+        storage.put(resultUrl, 80);
+        worker(400, workerJob + "/collision-upload", Map.of("leaseId", lease, "sizeBytes", 64L * 1024 * 1024 + 1));
+        String glbUrl = worker(200, workerJob + "/collision-upload", Map.of("leaseId", lease, "sizeBytes", 30))
+                .path("url").asString();
+        assertThat(storage.permission(glbUrl).key()).endsWith("/room.collision.glb")
+                .startsWith(storage.permission(resultUrl).key().replace("room.ply", ""));
+        // 크기가 다르면 완료할 수 없고 상태도 그대로다.
+        storage.put(glbUrl, 31);
+        worker(409, workerJob + "/result-complete", Map.of("leaseId", lease));
+        glbUrl = worker(200, workerJob + "/collision-upload", Map.of("leaseId", lease, "sizeBytes", 30)).path("url").asString();
+        storage.put(glbUrl, 30);
+        worker(200, workerJob + "/result-complete", Map.of("leaseId", lease));
+        assertThat(storage.hasGrant("outputs/" + job, "WRITE")).isFalse();
+
+        JsonNode preview = call(200, post("/api/media/jobs/" + job + "/preview").with(csrf()), owner);
+        assertThat(preview.path("method").asString()).isEqualTo("GET");
+        assertThat(preview.path("sizeBytes").asLong()).isEqualTo(80);
+        assertThat(preview.path("collision").path("sizeBytes").asLong()).isEqualTo(30);
+        assertThat(storage.permission(preview.path("collision").path("url").asString()).key()).endsWith("room.collision.glb");
+
+        String tour = jdbc.queryForObject("SELECT id FROM listing_tours WHERE job_id = ?", String.class, job);
+        call(200, post("/api/listings/" + listing + "/tours/" + tour + "/approve").with(csrf()), owner);
+        call(200, patch("/api/listings/" + listing).with(csrf()), owner, COMPLETE_FIELDS);
+        call(200, post("/api/listings/" + listing + "/publish").with(csrf()), owner, Map.of("tourId", tour));
+        JsonNode visitorTour = call(200, post("/api/public/listings/" + listing + "/tour"), null);
+        assertThat(visitorTour.path("collision").path("method").asString()).isEqualTo("GET");
+
+        // 공개 투어 발급 중 숨겨지면 PLY와 GLB 권한을 모두 회수한다.
+        long before = storage.countGrants("outputs/" + job, "READ");
+        storage.afterGrant(() -> jdbc.update("UPDATE listings SET status = 'HIDDEN', published_tour_id = NULL WHERE id = ?",
+                listing));
+        call(404, post("/api/public/listings/" + listing + "/tour"), null);
+        assertThat(storage.countGrants("outputs/" + job, "READ")).isEqualTo(before);
+    }
+
+    @Test
+    void skipCollisionCompletesWithThePlyOnlyAndANewResultClearsTheCollision() throws Exception {
+        var owner = session(member("USER"));
+        String listing = createListing(owner, "PLY만 완료");
+        String job = startClaimedJob(owner, listing);
+        String workerJob = "/api/internal/media/jobs/" + job;
+        String lease = jdbc.queryForObject("SELECT lease_id FROM media_jobs WHERE id = ?", String.class, job).trim();
+        String first = worker(200, workerJob + "/result-upload", Map.of("leaseId", lease, "sizeBytes", 80)).path("url").asString();
+        String firstCollisionKey = storage.permission(worker(200, workerJob + "/collision-upload",
+                Map.of("leaseId", lease, "sizeBytes", 30)).path("url").asString()).key();
+        // 결과를 다시 받으면 키가 바뀌고 이전 충돌 파일 정보와 쓰기 권한이 사라진다.
+        String second = worker(200, workerJob + "/result-upload", Map.of("leaseId", lease, "sizeBytes", 90)).path("url").asString();
+        assertThat(jdbc.queryForObject("SELECT collision_key FROM media_jobs WHERE id = ?", String.class, job)).isNull();
+        assertThat(storage.hasGrant(firstCollisionKey, "WRITE")).isFalse();
+        assertThat(first).isNotEqualTo(second);
+        worker(200, workerJob + "/collision-upload", Map.of("leaseId", lease, "sizeBytes", 30));
+        storage.put(second, 90);
+        // GLB를 올리지 못했으면 skipCollision으로 PLY만 확인해 끝낸다.
+        worker(409, workerJob + "/result-complete", Map.of("leaseId", lease));
+        worker(200, workerJob + "/result-complete", Map.of("leaseId", lease, "skipCollision", true));
+        JsonNode preview = call(200, post("/api/media/jobs/" + job + "/preview").with(csrf()), owner);
+        assertThat(preview.path("collision").isNull()).isTrue();
+        assertThat(storage.hasGrant("outputs/" + job, "WRITE")).isFalse();
+    }
+
+    private String startClaimedJob(MockHttpSession owner, String listing) throws Exception {
+        JsonNode started = call(200, post("/api/media/jobs").with(csrf()), owner,
+                Map.of("contentType", "video/mp4", "sizeBytes", 100, "listingId", listing));
+        String job = started.path("jobId").asString();
+        storage.put(started.path("transfer").path("url").asString(), 100);
+        call(200, post("/api/media/jobs/" + job + "/input-complete").with(csrf()), owner);
+        worker(200, "/api/internal/media/jobs/" + job + "/claim", Map.of());
+        return job;
+    }
+
+    @Test
     void visitorTourIsRevokedWhenTheListingIsHiddenDuringIssuance() throws Exception {
         var owner = session(member("USER"));
         String listing = publishedListing(owner, 37.4, 127.1);

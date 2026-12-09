@@ -42,7 +42,8 @@ class SecurityConfiguration {
         PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/*/recover-expired"),
         PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/*/heartbeat"),
         PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/*/result-upload"),
-        PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/*/result-complete")
+        PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/*/result-complete"),
+        PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/*/collision-upload")
     };
 
     @Bean
