@@ -7,7 +7,7 @@ import { CaptureArt, ExploreArt, ReconstructArt } from './StepArt'
 import './home.css'
 
 const steps = [
-  { title: '촬영', body: '등록자가 방 안을 천천히 걸으며 휴대폰으로 영상을 찍어 올립니다.', Art: CaptureArt },
+  { title: '촬영', body: '등록자가 방 안을 천천히 이동하면서 반대편 벽을 향해 휴대폰으로 촬영해 올립니다.', Art: CaptureArt },
   { title: '재구성', body: '영상에서 장면을 고르고 카메라 위치를 찾은 뒤, 작은 점을 쌓아 방을 3D로 만듭니다.', Art: ReconstructArt },
   { title: '둘러보기', body: '등록자가 결과를 확인하고 공개하면, 방문자가 지도에서 매물을 골라 둘러봅니다.', Art: ExploreArt },
 ]
