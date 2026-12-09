@@ -81,7 +81,22 @@ function tourView(tour: Tour & { listingId: string }): Tour {
   return { ...rest, published: listings.get(listingId)?.publishedTourId === tour.tourId }
 }
 
+const editableFields = new Set(['title', 'description', 'address', 'addressDetail', 'buildingName', 'regionName',
+  'latitude', 'longitude', 'propertyType', 'transactionType', 'roomStructure', 'salePriceWon', 'depositWon',
+  'monthlyRentWon', 'maintenanceFeeWon', 'maintenanceIncluded', 'areaM2', 'supplyAreaM2', 'floor', 'totalFloors',
+  'roomCount', 'bathroomCount', 'direction', 'directionBasis', 'approvalDate', 'parkingAvailable', 'heatingType',
+  'moveInType', 'moveInDate', 'minContractMonths', 'petsAllowed', 'moveInRegistration', 'jeonseLoanAvailable', 'options'])
+
+/** 백엔드처럼 달력에 있는 1000년 이후 날짜만 받는다(2015-02-30 같은 값은 거부). */
+function validDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [y, m, d] = value.split('-').map(Number)
+  const date = new Date(Date.UTC(y, m - 1, d))
+  return y >= 1000 && date.getUTCMonth() === m - 1 && date.getUTCDate() === d
+}
+
 function validField(field: string, value: unknown): boolean {
+  if (!editableFields.has(field)) return false
   if (field in arraySets) {
     if (value === null) return true
     return Array.isArray(value) && new Set(value).size === value.length && value.every(v => arraySets[field].has(v))
@@ -93,7 +108,7 @@ function validField(field: string, value: unknown): boolean {
   if (field in intRanges) return Number.isInteger(value) && (value as number) >= intRanges[field][0] && (value as number) <= intRanges[field][1]
   if (wonFields.has(field)) return Number.isSafeInteger(value) && (value as number) >= 0
   if (boolFields.has(field)) return typeof value === 'boolean'
-  if (dateFields.has(field)) return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
+  if (dateFields.has(field)) return typeof value === 'string' && validDate(value)
   if (field === 'latitude') return typeof value === 'number' && Math.abs(value) <= 90
   if (field === 'longitude') return typeof value === 'number' && Math.abs(value) <= 180
   if (field === 'areaM2' || field === 'supplyAreaM2') return typeof value === 'number' && value > 0 && value <= 99999.99
@@ -193,6 +208,10 @@ export const ownerListingHandlers = [
     if (Object.entries(body).some(([field, value]) => !validField(field, value))) return status(400)
     const next: Stored = { ...listing, ...(body as Partial<EditableListing>), updatedAt: now() }
     if (typeof body.title === 'string') next.title = body.title.trim()
+    // 백엔드처럼 앞뒤 공백을 지우고, 빈 글자는 미확인(null)으로 저장한다.
+    for (const field of Object.keys(textLimits) as (keyof typeof textLimits & keyof Stored)[]) {
+      if (typeof body[field] === 'string') (next as Record<string, unknown>)[field] = (body[field] as string).trim() || null
+    }
     for (const field of Object.keys(arraySets) as ('options' | 'maintenanceIncluded')[]) {
       if (field in body) next[field] = [...(next[field] ?? [])].sort()
     }

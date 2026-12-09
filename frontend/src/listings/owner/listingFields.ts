@@ -66,10 +66,22 @@ export function draftOf(listing: OwnerListing): Draft {
 
 type Parsed = { changes: Partial<EditableListing>; error: string | null }
 
-/** 입력값을 검사하고 저장된 값과 다른 필드만 모은다. */
+/** 거래 유형마다 화면에 보이는 가격 칸. 매매는 매매가, 전세는 보증금, 월세·단기임대는 보증금과 월세. */
+export const priceFieldsOf: Record<string, FieldKey[]> = {
+  SALE: ['salePriceWon'], JEONSE: ['depositWon'], MONTHLY: ['depositWon', 'monthlyRentWon'],
+  SHORT_TERM: ['depositWon', 'monthlyRentWon'], '': [],
+}
+const priceKeys = new Set<FieldKey>(['salePriceWon', 'depositWon', 'monthlyRentWon'])
+
+/**
+ * 입력값을 검사하고 저장된 값과 다른 필드만 모은다. 지금 거래 유형에서 보이지 않는 가격 칸은
+ * 고칠 수 없으므로 검사하지도 보내지도 않는다(저장된 값은 그대로 남는다).
+ */
 export function parseDraft(draft: Draft, listing: OwnerListing): Parsed {
   const next: Record<string, unknown> = {}
+  const visiblePrices = new Set(priceFieldsOf[draft.transactionType as string] ?? [])
   for (const key of Object.keys(fieldSpecs) as FieldKey[]) {
+    if (priceKeys.has(key) && !visiblePrices.has(key)) continue
     const spec: Spec = fieldSpecs[key]
     const raw = draft[key]
     if (spec.kind === 'codes') { next[key] = [...(raw as string[])].sort(); continue }
@@ -92,12 +104,14 @@ export function parseDraft(draft: Draft, listing: OwnerListing): Parsed {
         break
       default: {
         const number = Number(text)
-        const value = spec.kind === 'won' ? number * 10_000 : number
+        // 백엔드처럼 면적은 소수 둘째 자리로 반올림한 뒤 범위를 본다. 금액은 안전한 정수 범위 안이어야 한다.
+        const value = spec.kind === 'won' ? Math.round(number * 10_000)
+          : key === 'areaM2' || key === 'supplyAreaM2' ? Math.round(number * 100) / 100 : number
         const invalid = !Number.isFinite(number) || (spec.kind === 'int' && !Number.isInteger(number))
-          || (spec.kind === 'won' && number < 0)
-          || (spec.min !== undefined && number < spec.min) || (spec.max !== undefined && number > spec.max)
+          || (spec.kind === 'won' && (number < 0 || !Number.isSafeInteger(value)))
+          || (spec.min !== undefined && value < spec.min) || (spec.max !== undefined && value > spec.max)
         if (invalid) return { changes: {}, error: `${spec.label} 값을 확인하세요.` }
-        next[key] = spec.kind === 'won' ? Math.round(value) : number
+        next[key] = value
       }
     }
   }

@@ -10,16 +10,11 @@ import {
 import type { OwnerListing } from './api'
 import { Field, inputClass } from './fields'
 import { useUpdateListing } from './hooks'
-import { draftOf, fieldSpecs, parseDraft, type Draft, type FieldKey } from './listingFields'
+import { draftOf, fieldSpecs, parseDraft, priceFieldsOf, type Draft, type FieldKey } from './listingFields'
 
 // 지도 SDK는 위치를 고를 때만 내려받는다.
 const LocationPicker = lazy(() => import('./LocationPicker'))
 
-/** 거래 유형마다 공개에 필요한 가격 칸. 매매는 매매가, 전세는 보증금, 월세·단기임대는 보증금과 월세. */
-const priceFields: Record<TransactionType, FieldKey[]> = {
-  SALE: ['salePriceWon'], JEONSE: ['depositWon'], MONTHLY: ['depositWon', 'monthlyRentWon'],
-  SHORT_TERM: ['depositWon', 'monthlyRentWon'],
-}
 const publicationKeys = new Set<FieldKey>(['title', 'address', 'regionName', 'latitude', 'longitude', 'transactionType',
   'salePriceWon', 'depositWon', 'monthlyRentWon'])
 
@@ -51,7 +46,7 @@ export function ListingInfoForm({ listing }: { listing: OwnerListing }) {
           <TextInput {...props} name="title" wide />
           <Select {...props} name="transactionType" labels={transactionTypeLabels} placeholder="선택하세요" />
           <Select {...props} name="propertyType" labels={propertyTypeLabels} />
-          {transaction && priceFields[transaction].map(key => <NumberInput key={key} {...props} name={key} unit="만원" />)}
+          {transaction && priceFieldsOf[transaction].map(key => <NumberInput key={key} {...props} name={key} unit="만원" />)}
           {!transaction && <p className="self-end text-caption text-muted-foreground">거래 유형을 고르면 필요한 가격 칸이 나타납니다.</p>}
         </Group>
 
