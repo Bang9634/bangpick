@@ -2,7 +2,18 @@ import { apiJson } from '@/lib/api/client'
 import type { Transfer } from '@/media/api'
 
 // contracts/README.md의 "매물과 투어 공개" 중 방문자 API를 따른다. 로그인 없이 호출한다.
-export type RoomType = 'ONE_ROOM' | 'TWO_ROOM' | 'OFFICETEL' | 'OTHER'
+// 코드 값은 결정 0011과 계약의 "매물과 투어 공개"를 따른다.
+export type PropertyType = 'APARTMENT' | 'VILLA' | 'HOUSE' | 'OFFICETEL'
+export type TransactionType = 'SALE' | 'JEONSE' | 'MONTHLY' | 'SHORT_TERM'
+export type RoomStructure = 'OPEN_ONE_ROOM' | 'SEPARATED_ONE_ROOM' | 'DUPLEX' | 'TWO_ROOM' | 'THREE_PLUS_ROOM'
+
+/** 가격 표시에 쓰는 필드. 지도 목록·상세·등록자 매물이 모두 가진다. */
+export type PriceFields = {
+  transactionType: TransactionType | null
+  salePriceWon: number | null
+  depositWon: number | null
+  monthlyRentWon: number | null
+}
 
 /** 방문자에게 보이는 매물. 위치는 0.01° 칸 중심의 근사 좌표다. */
 export type PublicListing = {
@@ -11,11 +22,11 @@ export type PublicListing = {
   regionName: string | null
   approxLatitude: number
   approxLongitude: number
-  depositWon: number | null
-  monthlyRentWon: number | null
+  propertyType: PropertyType | null
+  roomStructure: RoomStructure | null
+  roomCount: number | null
   areaM2: number | null
-  roomType: RoomType | null
-}
+} & PriceFields
 export type PublicListingDetail = PublicListing & { description: string | null }
 export type PublicTour = { tourId: string; transfer: Transfer }
 

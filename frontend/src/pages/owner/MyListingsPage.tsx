@@ -46,8 +46,7 @@ function MyListings() {
                       </div>
                       <p className="mt-0.5 truncate text-caption text-muted-foreground">
                         {[listing.regionName ?? '지역 미입력',
-                          listing.depositWon !== null || listing.monthlyRentWon !== null
-                            ? formatPrice(listing.depositWon, listing.monthlyRentWon) : '가격 미입력',
+                          formatPrice(listing),
                           `수정 ${formatDateTime(listing.updatedAt)}`].join(' · ')}
                       </p>
                     </div>

@@ -5,7 +5,6 @@ import static org.springframework.http.HttpStatus.CONFLICT;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 
-import io.bangpick.backend.listing.Listing.RoomType;
 import io.bangpick.backend.listing.Listing.Status;
 import io.bangpick.backend.listing.ListingTour.ReviewStatus;
 import io.bangpick.backend.media.ListingMedia;
@@ -15,8 +14,6 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.transaction.annotation.Propagation;
@@ -31,10 +28,7 @@ import tools.jackson.databind.JsonNode;
 class Listings {
     static final int MAX_PUBLIC_RESULTS = 200;
     private static final BigDecimal CELL_CENTER = new BigDecimal("0.005");
-    private static final BigDecimal MAX_AREA = new BigDecimal("99999.99");
     private static final java.util.regex.Pattern PLAIN_COORDINATE = java.util.regex.Pattern.compile("\\s*[+-]?\\d{1,3}(\\.\\d{1,12})?\\s*");
-    private static final Set<String> EDITABLE = Set.of("title", "description", "address", "regionName", "latitude",
-            "longitude", "depositWon", "monthlyRentWon", "areaM2", "roomType");
 
     record PublicTour(UUID tourId, MediaTransfer transfer) {}
     /** 투어와 같은 조회·트랜잭션에서 읽은 매물의 공개 버전 ID. 응답의 published 판단에 쓴다. */
@@ -52,7 +46,7 @@ class Listings {
     @Transactional
     public Listing create(UUID owner, String title) {
         UUID id = UUID.randomUUID();
-        repository.insert(id, owner, requireTitle(title), Instant.now());
+        repository.insert(id, owner, ListingPatch.requireTitle(title), Instant.now());
         return repository.findById(id).orElseThrow();
     }
 
@@ -66,22 +60,15 @@ class Listings {
 
     @Transactional
     public Listing patch(UUID owner, UUID id, JsonNode body) {
-        if (body == null || !body.isObject()) throw badRequest("Send a JSON object");
         Listing current = owned(repository.findByIdForUpdate(id), owner);
         if (current.status() == Status.HIDDEN) throw conflict("A hidden listing cannot be edited");
-        Listing next = current;
-        for (Map.Entry<String, JsonNode> field : body.properties()) {
-            if (!EDITABLE.contains(field.getKey())) throw badRequest("Field cannot be changed: " + field.getKey());
-            next = apply(next, field.getKey(), field.getValue());
-        }
-        if ((next.latitude() == null) != (next.longitude() == null)) {
-            throw badRequest("Set latitude and longitude together");
-        }
-        next = withApproximateLocation(next);
+        ListingPatch.Result patched = ListingPatch.apply(current, body);
+        Listing next = withApproximateLocation(patched.listing());
         if (next.status() == Status.PUBLISHED && !next.hasPublicationFields()) {
             throw conflict("A published listing must keep its required fields");
         }
         repository.update(next, Instant.now());
+        if (patched.featuresChanged()) repository.replaceFeatures(id, next.details());
         return repository.findById(id).orElseThrow();
     }
 
@@ -132,7 +119,7 @@ class Listings {
                 .filter(found -> found.reviewStatus() == ReviewStatus.APPROVED)
                 .orElseThrow(() -> conflict("Publish requires an approved tour of this listing"));
         if (!listing.hasPublicationFields()) throw conflict("Fill in the required listing fields before publishing");
-        return save(withState(listing, Status.PUBLISHED, tour.id()));
+        return save(listing.withState(Status.PUBLISHED, tour.id()));
     }
 
     @Transactional
@@ -140,21 +127,21 @@ class Listings {
         Listing listing = owned(repository.findByIdForUpdate(id), owner);
         if (listing.status() == Status.HIDDEN) throw conflict("A hidden listing can only be restored by an admin");
         if (listing.status() == Status.DRAFT) return listing;
-        return save(withState(listing, Status.DRAFT, null));
+        return save(listing.withState(Status.DRAFT, null));
     }
 
     @Transactional
     public Listing hide(UUID id) {
         Listing listing = repository.findByIdForUpdate(id).orElseThrow(Listings::missing);
         if (listing.status() == Status.HIDDEN) return listing;
-        return save(withState(listing, Status.HIDDEN, null));
+        return save(listing.withState(Status.HIDDEN, null));
     }
 
     @Transactional
     public Listing unhide(UUID id) {
         Listing listing = repository.findByIdForUpdate(id).orElseThrow(Listings::missing);
         if (listing.status() != Status.HIDDEN) throw conflict("The listing is not hidden");
-        return save(withState(listing, Status.DRAFT, null));
+        return save(listing.withState(Status.DRAFT, null));
     }
 
     /** bbox는 minLng,minLat,maxLng,maxLat이다. 날짜 변경선을 넘는 범위는 지원하지 않는다. */
@@ -236,16 +223,10 @@ class Listings {
         return listing.filter(found -> found.ownerId().equals(owner)).orElseThrow(Listings::missing);
     }
 
-    private static Listing withState(Listing l, Status status, UUID publishedTourId) {
-        return new Listing(l.id(), l.ownerId(), status, l.title(), l.description(), l.address(), l.regionName(),
-                l.latitude(), l.longitude(), l.approxLatitude(), l.approxLongitude(), l.depositWon(),
-                l.monthlyRentWon(), l.areaM2(), l.roomType(), publishedTourId, l.createdAt(), l.updatedAt());
-    }
-
     private static Listing withApproximateLocation(Listing l) {
-        return new Listing(l.id(), l.ownerId(), l.status(), l.title(), l.description(), l.address(), l.regionName(),
-                l.latitude(), l.longitude(), approximate(l.latitude(), 90), approximate(l.longitude(), 180), l.depositWon(),
-                l.monthlyRentWon(), l.areaM2(), l.roomType(), l.publishedTourId(), l.createdAt(), l.updatedAt());
+        return new Listing(l.id(), l.ownerId(), l.status(), l.title(), l.description(), l.address(), l.addressDetail(),
+                l.buildingName(), l.regionName(), l.latitude(), l.longitude(), approximate(l.latitude(), 90),
+                approximate(l.longitude(), 180), l.details(), l.publishedTourId(), l.createdAt(), l.updatedAt());
     }
 
     /** 0.01° 격자 칸의 중심. 같은 칸의 매물은 정확한 좌표와 관계없이 같은 값을 갖는다. */
@@ -255,83 +236,6 @@ class Listings {
                 .setScale(3);
         // 위도 90°·경도 180°는 마지막 칸에 넣어 방문자 bbox 허용 범위 안에 둔다.
         return center.min(BigDecimal.valueOf(limit).subtract(CELL_CENTER));
-    }
-
-    private static Listing apply(Listing l, String field, JsonNode value) {
-        String title = l.title(), description = l.description(), address = l.address(), region = l.regionName();
-        BigDecimal latitude = l.latitude(), longitude = l.longitude(), area = l.areaM2();
-        Long deposit = l.depositWon(), rent = l.monthlyRentWon();
-        RoomType roomType = l.roomType();
-        switch (field) {
-            case "title" -> title = requireTitle(value.isString() ? value.asString() : null);
-            case "description" -> description = text(value, field, 2000);
-            case "address" -> address = text(value, field, 200);
-            case "regionName" -> region = text(value, field, 100);
-            case "latitude" -> latitude = degrees(value, field, 90);
-            case "longitude" -> longitude = degrees(value, field, 180);
-            case "depositWon" -> deposit = won(value, field);
-            case "monthlyRentWon" -> rent = won(value, field);
-            case "areaM2" -> area = area(value);
-            case "roomType" -> roomType = roomType(value);
-            default -> throw badRequest("Field cannot be changed: " + field);
-        }
-        return new Listing(l.id(), l.ownerId(), l.status(), title, description, address, region, latitude, longitude,
-                l.approxLatitude(), l.approxLongitude(), deposit, rent, area, roomType, l.publishedTourId(),
-                l.createdAt(), l.updatedAt());
-    }
-
-    private static String requireTitle(String title) {
-        String stripped = title == null ? "" : title.strip();
-        if (stripped.isEmpty() || stripped.length() > 100) throw badRequest("Title must be 1–100 characters");
-        return stripped;
-    }
-
-    private static String text(JsonNode value, String field, int maxLength) {
-        if (value.isNull()) return null;
-        if (!value.isString()) throw badRequest(field + " must be text");
-        String text = value.asString().strip();
-        if (text.isEmpty()) return null;
-        if (text.length() > maxLength) throw badRequest(field + " is too long");
-        return text;
-    }
-
-    private static BigDecimal degrees(JsonNode value, String field, int limit) {
-        if (value.isNull()) return null;
-        if (!finiteNumber(value)) throw badRequest(field + " must be a number");
-        BigDecimal degrees = value.decimalValue();
-        if (degrees.abs().compareTo(BigDecimal.valueOf(limit)) > 0) throw badRequest(field + " is out of range");
-        return degrees.setScale(6, RoundingMode.HALF_UP);
-    }
-
-    private static Long won(JsonNode value, String field) {
-        if (value.isNull()) return null;
-        if (!value.isIntegralNumber() || !value.canConvertToLong() || value.longValue() < 0) {
-            throw badRequest(field + " must be a non-negative integer");
-        }
-        return value.longValue();
-    }
-
-    private static BigDecimal area(JsonNode value) {
-        if (value.isNull()) return null;
-        if (!finiteNumber(value)) throw badRequest("areaM2 must be a number");
-        BigDecimal area = value.decimalValue().setScale(2, RoundingMode.HALF_UP);
-        if (area.signum() <= 0 || area.compareTo(MAX_AREA) > 0) throw badRequest("areaM2 is out of range");
-        return area;
-    }
-
-    private static RoomType roomType(JsonNode value) {
-        if (value.isNull()) return null;
-        if (!value.isString()) throw badRequest("roomType must be text");
-        try {
-            return RoomType.valueOf(value.asString());
-        } catch (IllegalArgumentException invalid) {
-            throw badRequest("Unknown roomType");
-        }
-    }
-
-    /** JSON 범위를 넘는 1e500 같은 값은 Jackson이 무한대로 읽으므로 유한한 수만 받는다. */
-    private static boolean finiteNumber(JsonNode value) {
-        return value.isNumber() && (!value.isFloatingPointNumber() || Double.isFinite(value.doubleValue()));
     }
 
     private static BigDecimal coordinate(String text, int limit) {
