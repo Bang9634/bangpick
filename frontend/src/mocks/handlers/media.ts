@@ -2,6 +2,7 @@ import { http, HttpResponse } from 'msw'
 import type { JobDetail, JobStatus, Transfer } from '@/media/api'
 import { currentMember } from '../session'
 import { createSamplePly } from '../samplePly'
+import { sampleCollision } from '../sampleCollision'
 import { hasValidCsrf } from './auth'
 
 // contracts/README.md의 "영상·PLY 전송" 중 브라우저 API를 따른다.
@@ -107,13 +108,25 @@ export const mediaHandlers = [
     return HttpResponse.json(detail)
   }),
 
-  http.post('/api/media/jobs/:jobId/preview', ({ request, params }) => {
+  // 미리보기는 기존 transfer 형식에 충돌 GLB(collision)를 더해 돌려준다.
+  http.post('/api/media/jobs/:jobId/preview', async ({ request, params }) => {
     const auth = authorize(request, String(params.jobId))
     if (auth instanceof Response) return auth
     const job = auth.job!
     if (statusOf(job) !== 'RESULT_READY') return new HttpResponse(null, { status: 409 })
     samplePly ??= createSamplePly()
-    return HttpResponse.json(transfer(`outputs/${job.jobId}/mock/room.ply`, 'GET', samplePly.byteLength))
+    const glb = await sampleCollision()
+    return HttpResponse.json({
+      ...transfer(`outputs/${job.jobId}/mock/room.ply`, 'GET', samplePly.byteLength),
+      collision: transfer(`outputs/${job.jobId}/mock/room.collision.glb`, 'GET', glb.byteLength),
+    })
+  }),
+
+  http.get(`${storageOrigin}/outputs/:jobId/mock/room.collision.glb`, async () => {
+    const glb = await sampleCollision()
+    return new HttpResponse(glb.slice().buffer, {
+      headers: { 'Content-Type': 'model/gltf-binary', 'Content-Length': String(glb.byteLength) },
+    })
   }),
 
   // 브라우저가 임시 URL로 직접 보내는 스토리지 요청

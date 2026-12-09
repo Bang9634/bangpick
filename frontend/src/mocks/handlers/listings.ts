@@ -1,6 +1,7 @@
 import { http, HttpResponse } from 'msw'
 import type { PublicListing, PublicListingDetail } from '@/listings/api'
 import { createSamplePly } from '../samplePly'
+import { sampleCollision } from '../sampleCollision'
 import { storageOrigin } from './media'
 import { publishedOwnerListings } from './ownerListings'
 
@@ -95,15 +96,18 @@ export const listingHandlers = [
 
   // 방문자 투어는 세션·CSRF 없이 5분짜리 읽기 URL을 받는다. PLY는 코드에서 만든 정육면체이며,
   // 파일 응답은 media.ts의 스토리지 handler(outputs/:jobId/mock/room.ply)가 맡는다.
-  http.post('/api/public/listings/:listingId/tour', ({ params }) => {
+  http.post('/api/public/listings/:listingId/tour', async ({ params }) => {
     const listing = findListing(params.listingId)
     if (listing instanceof Response) return listing
     samplePly ??= createSamplePly()
+    const glb = await sampleCollision()
     const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString()
     return HttpResponse.json({
       tourId: `tour-${listing.listingId}`,
       transfer: { url: `${storageOrigin}/outputs/${listing.listingId}/mock/room.ply`, method: 'GET', expiresAt,
         sizeBytes: samplePly.byteLength },
+      collision: { url: `${storageOrigin}/outputs/${listing.listingId}/mock/room.collision.glb`, method: 'GET',
+        expiresAt, sizeBytes: glb.byteLength },
     }, { headers: noStore })
   }),
 ]

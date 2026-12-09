@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { ApiError } from '@/lib/api/client'
-import type { Transfer } from '@/media/api'
+import type { SceneFiles } from '@/media/api'
 import { openPublicTour, type PublicListing } from './api'
 import { formatPrice, maintenanceText } from './format'
 import { ListingFacts } from './ListingFacts'
@@ -27,7 +27,7 @@ type DetailProps = {
 export function ListingDetail({ listingId, onBack, backLabel = '돌아가기', shareHref }: DetailProps) {
   const queryClient = useQueryClient()
   const { data: listing, error, isPending, refetch } = usePublicListing(listingId)
-  const [transfer, setTransfer] = useState<Transfer | null>(null)
+  const [files, setFiles] = useState<SceneFiles | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   useEffect(() => () => abortRef.current?.abort(), [])
 
@@ -37,7 +37,7 @@ export function ListingDetail({ listingId, onBack, backLabel = '돌아가기', s
       abortRef.current = new AbortController()
       return openPublicTour(listingId, abortRef.current.signal)
     },
-    onSuccess: result => setTransfer(result.transfer),
+    onSuccess: result => setFiles({ ply: result.transfer, collision: result.collision ?? null }),
     onError: failure => {
       // 공개가 끝난 매물이면 지도와 이 매물의 정보를 다시 불러온다.
       if (failure instanceof ApiError && failure.status === 404) {
@@ -48,7 +48,7 @@ export function ListingDetail({ listingId, onBack, backLabel = '돌아가기', s
   })
   const { reset } = openTour
   const closeTour = useCallback(() => {
-    setTransfer(null)
+    setFiles(null)
     // 임시 URL을 메모리에 남겨 두지 않는다.
     reset()
   }, [reset])
@@ -87,7 +87,7 @@ export function ListingDetail({ listingId, onBack, backLabel = '돌아가기', s
       <p className="text-fine text-muted-foreground">
         지도 위치는 약 1km 범위의 대략적인 위치입니다. 3D 장면은 실제 치수와 다를 수 있습니다.
       </p>
-      {transfer && <TourOverlay title={listing.title} transfer={transfer} onClose={closeTour} />}
+      {files && <TourOverlay title={listing.title} files={files} onClose={closeTour} />}
     </article>
   )
 }
