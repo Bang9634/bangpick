@@ -1,64 +1,32 @@
 import { apiJson, type ApiRequest, type ErrorMessages } from '@/lib/api/client'
 import type { JobErrorCode, JobStatus } from '@/media/api'
-import type { PriceFields, PropertyType, RoomStructure } from '../api'
+import type { RoomType } from '../api'
 
 // contracts/README.md의 "매물과 투어 공개" 중 등록자 API를 따른다. 회원 세션과 CSRF를 쓴다.
 export type ListingStatus = 'DRAFT' | 'PUBLISHED' | 'HIDDEN'
 export type ReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 
-export type Direction = 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W' | 'NW'
-export type DirectionBasis = 'MAIN_ROOM' | 'LIVING_ROOM' | 'ENTRANCE'
-export type HeatingType = 'INDIVIDUAL' | 'CENTRAL' | 'DISTRICT'
-export type MoveInType = 'IMMEDIATE' | 'NEGOTIABLE' | 'DATE'
-
-/**
- * 방문자에게도 보이는 상세 항목(결정 0011). null은 미확인이고 0·false는 실제 값이다.
- * options·maintenanceIncluded는 코드 배열이며 비어 있으면 선택한 항목이 없다는 뜻이다.
- */
-export type ListingDetails = PriceFields & {
-  propertyType: PropertyType | null
-  roomStructure: RoomStructure | null
-  maintenanceFeeWon: number | null
-  maintenanceIncluded: string[]
-  areaM2: number | null
-  supplyAreaM2: number | null
-  floor: number | null
-  totalFloors: number | null
-  roomCount: number | null
-  bathroomCount: number | null
-  direction: Direction | null
-  directionBasis: DirectionBasis | null
-  approvalDate: string | null
-  parkingAvailable: boolean | null
-  heatingType: HeatingType | null
-  moveInType: MoveInType | null
-  moveInDate: string | null
-  minContractMonths: number | null
-  petsAllowed: boolean | null
-  moveInRegistration: boolean | null
-  jeonseLoanAvailable: boolean | null
-  options: string[]
-}
-
-/** 소유자 본인에게만 오는 매물. 상세 주소·건물명·정확한 좌표를 담는다. */
-export type OwnerListing = ListingDetails & {
+/** 소유자 본인에게만 오는 매물. 상세 주소와 정확한 좌표를 담는다. */
+export type OwnerListing = {
   listingId: string
   status: ListingStatus
   title: string
   description: string | null
   address: string | null
-  addressDetail: string | null
-  buildingName: string | null
   regionName: string | null
   latitude: number | null
   longitude: number | null
+  depositWon: number | null
+  monthlyRentWon: number | null
+  areaM2: number | null
+  roomType: RoomType | null
   publishedTourId: string | null
   createdAt: string
   updatedAt: string
 }
 
-export type EditableListing = ListingDetails & Pick<OwnerListing, 'title' | 'description' | 'address' | 'addressDetail'
-  | 'buildingName' | 'regionName' | 'latitude' | 'longitude'>
+export type EditableListing = Pick<OwnerListing, 'title' | 'description' | 'address' | 'regionName' | 'latitude'
+  | 'longitude' | 'depositWon' | 'monthlyRentWon' | 'areaM2' | 'roomType'>
 
 export type ListingJob = {
   jobId: string
@@ -113,8 +81,8 @@ export function getMyListing(listingId: string, signal?: AbortSignal): Promise<O
 /** 바꾼 필드만 보낸다. null은 값을 지운다. */
 export function updateListing(listingId: string, changes: Partial<EditableListing>): Promise<OwnerListing> {
   return listingApi(`/${id(listingId)}`, { method: 'PATCH', payload: changes }, {
-    400: '입력값을 확인하세요. 위도와 경도는 함께 입력하고, 입주 날짜를 고르면 날짜도 입력해야 합니다.',
-    409: '지금 상태에서는 고칠 수 없습니다. 공개 중인 매물은 거래 유형별 가격 등 필수 정보를 지울 수 없고, 숨겨진 매물은 고칠 수 없습니다.',
+    400: '입력값을 확인하세요. 위도와 경도는 함께 입력해야 합니다.',
+    409: '지금 상태에서는 고칠 수 없습니다. 공개 중인 매물은 필수 정보를 지울 수 없고, 숨겨진 매물은 고칠 수 없습니다.',
     fallback: '매물 정보를 저장하지 못했습니다.',
   })
 }
@@ -139,7 +107,7 @@ export function reviewTour(listingId: string, tourId: string, decision: 'approve
 
 export function publishListing(listingId: string, tourId: string): Promise<OwnerListing> {
   return listingApi(`/${id(listingId)}/publish`, { method: 'POST', payload: { tourId } }, {
-    409: '공개하려면 필수 정보(제목·주소·지역명·위치·거래 유형과 가격)와 승인한 3D 결과가 필요합니다.',
+    409: '공개하려면 필수 정보(제목·주소·지역명·위치·보증금·월세)와 승인한 3D 결과가 필요합니다.',
     fallback: '공개하지 못했습니다.',
   })
 }
@@ -157,13 +125,7 @@ export function missingPublicationFields(listing: OwnerListing): string[] {
   if (!listing.address) missing.push('상세 주소')
   if (!listing.regionName) missing.push('지역명')
   if (listing.latitude === null || listing.longitude === null) missing.push('지도 위치')
-  switch (listing.transactionType) {
-    case null: missing.push('거래 유형'); break
-    case 'SALE': if (!listing.salePriceWon) missing.push('매매가(0보다 큼)'); break
-    case 'JEONSE': if (!listing.depositWon) missing.push('보증금(0보다 큼)'); break
-    default:
-      if (listing.depositWon === null) missing.push('보증금')
-      if (!listing.monthlyRentWon) missing.push('월세(0보다 큼)')
-  }
+  if (listing.depositWon === null) missing.push('보증금')
+  if (listing.monthlyRentWon === null) missing.push('월세')
   return missing
 }

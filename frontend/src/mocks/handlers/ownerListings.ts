@@ -11,37 +11,9 @@ type Stored = OwnerListing & { owner: string }
 const listings = new Map<string, Stored>()
 const tours = new Map<string, Tour & { listingId: string }>()
 const noStore = { 'Cache-Control': 'no-store' }
-// 코드 목록과 범위는 계약(결정 0011)과 같게 둔다.
-const codeSets: Record<string, Set<string>> = {
-  propertyType: new Set(['APARTMENT', 'VILLA', 'HOUSE', 'OFFICETEL']),
-  transactionType: new Set(['SALE', 'JEONSE', 'MONTHLY', 'SHORT_TERM']),
-  roomStructure: new Set(['OPEN_ONE_ROOM', 'SEPARATED_ONE_ROOM', 'DUPLEX', 'TWO_ROOM', 'THREE_PLUS_ROOM']),
-  direction: new Set(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']),
-  directionBasis: new Set(['MAIN_ROOM', 'LIVING_ROOM', 'ENTRANCE']),
-  heatingType: new Set(['INDIVIDUAL', 'CENTRAL', 'DISTRICT']),
-  moveInType: new Set(['IMMEDIATE', 'NEGOTIABLE', 'DATE']),
-}
-const arraySets: Record<string, Set<string>> = {
-  options: new Set(['REFRIGERATOR', 'WASHER', 'AIR_CONDITIONER', 'BED', 'WARDROBE', 'DESK', 'TV', 'INDUCTION',
-    'GAS_RANGE', 'MICROWAVE', 'ELEVATOR', 'CCTV', 'DOOR_SECURITY', 'INTERPHONE', 'INTERNET', 'VERANDA', 'PARKING_LOT']),
-  maintenanceIncluded: new Set(['WATER', 'ELECTRICITY', 'GAS', 'INTERNET', 'TV', 'CLEANING', 'HEATING']),
-}
-const textLimits: Record<string, number> = { description: 2000, address: 200, addressDetail: 100, buildingName: 100, regionName: 100 }
-const intRanges: Record<string, [number, number]> = {
-  floor: [-10, 200], totalFloors: [1, 200], roomCount: [0, 50], bathroomCount: [0, 50], minContractMonths: [1, 120],
-}
-const wonFields = new Set(['salePriceWon', 'depositWon', 'monthlyRentWon', 'maintenanceFeeWon'])
-const boolFields = new Set(['parkingAvailable', 'petsAllowed', 'moveInRegistration', 'jeonseLoanAvailable'])
-const dateFields = new Set(['approvalDate', 'moveInDate'])
-
-/** 새 매물의 상세 항목 기본값. 모두 미확인(null)이고 코드 배열은 비어 있다. */
-const emptyDetails = {
-  propertyType: null, transactionType: null, roomStructure: null, salePriceWon: null, depositWon: null,
-  monthlyRentWon: null, maintenanceFeeWon: null, maintenanceIncluded: [], areaM2: null, supplyAreaM2: null,
-  floor: null, totalFloors: null, roomCount: null, bathroomCount: null, direction: null, directionBasis: null,
-  approvalDate: null, parkingAvailable: null, heatingType: null, moveInType: null, moveInDate: null,
-  minContractMonths: null, petsAllowed: null, moveInRegistration: null, jeonseLoanAvailable: null, options: [],
-} satisfies Partial<OwnerListing>
+const editable = new Set(['title', 'description', 'address', 'regionName', 'latitude', 'longitude', 'depositWon',
+  'monthlyRentWon', 'areaM2', 'roomType'])
+const roomTypes = new Set(['ONE_ROOM', 'TWO_ROOM', 'OFFICETEL', 'OTHER'])
 
 const status = (code: number) => new HttpResponse(null, { status: code })
 const json = (body: object) => HttpResponse.json(body, { headers: noStore })
@@ -78,32 +50,23 @@ function tourView(tour: Tour & { listingId: string }): Tour {
 }
 
 function validField(field: string, value: unknown): boolean {
-  if (field in arraySets) {
-    if (value === null) return true
-    return Array.isArray(value) && new Set(value).size === value.length && value.every(v => arraySets[field].has(v))
-  }
   if (value === null) return field !== 'title'
-  if (field === 'title') return typeof value === 'string' && value.trim().length >= 1 && value.trim().length <= 100
-  if (field in textLimits) return typeof value === 'string' && value.length <= textLimits[field]
-  if (field in codeSets) return typeof value === 'string' && codeSets[field].has(value)
-  if (field in intRanges) return Number.isInteger(value) && (value as number) >= intRanges[field][0] && (value as number) <= intRanges[field][1]
-  if (wonFields.has(field)) return Number.isSafeInteger(value) && (value as number) >= 0
-  if (boolFields.has(field)) return typeof value === 'boolean'
-  if (dateFields.has(field)) return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
-  if (field === 'latitude') return typeof value === 'number' && Math.abs(value) <= 90
-  if (field === 'longitude') return typeof value === 'number' && Math.abs(value) <= 180
-  if (field === 'areaM2' || field === 'supplyAreaM2') return typeof value === 'number' && value > 0 && value <= 99999.99
-  return false
+  switch (field) {
+    case 'title': return typeof value === 'string' && value.trim().length >= 1 && value.trim().length <= 100
+    case 'description': return typeof value === 'string' && value.length <= 2000
+    case 'address': return typeof value === 'string' && value.length <= 200
+    case 'regionName': return typeof value === 'string' && value.length <= 100
+    case 'latitude': return typeof value === 'number' && Math.abs(value) <= 90
+    case 'longitude': return typeof value === 'number' && Math.abs(value) <= 180
+    case 'depositWon': case 'monthlyRentWon': return Number.isSafeInteger(value) && (value as number) >= 0
+    case 'areaM2': return typeof value === 'number' && value > 0 && value <= 99999.99
+    case 'roomType': return typeof value === 'string' && roomTypes.has(value)
+    default: return false
+  }
 }
 
-/** 백엔드 Listing.hasPublicationFields와 같다. 거래 유형별 가격이 필요하다. */
-function hasPublicationFields(l: OwnerListing) {
-  const positive = (won: number | null) => won !== null && won > 0
-  const price = l.transactionType === 'SALE' ? positive(l.salePriceWon)
-    : l.transactionType === 'JEONSE' ? positive(l.depositWon)
-    : l.transactionType ? l.depositWon !== null && positive(l.monthlyRentWon) : false
-  return Boolean(l.title.trim() && l.address && l.regionName && l.latitude !== null && l.longitude !== null && price)
-}
+const hasPublicationFields = (l: OwnerListing) => Boolean(l.title.trim() && l.address && l.regionName
+  && l.latitude !== null && l.longitude !== null && l.depositWon !== null && l.monthlyRentWon !== null)
 
 const cell = (value: number) => Math.floor(value / 0.01) * 0.01 + 0.005
 
@@ -112,13 +75,7 @@ export function publishedOwnerListings(): PublicListingDetail[] {
   return [...listings.values()].filter(l => l.status === 'PUBLISHED').map(l => ({
     listingId: l.listingId, title: l.title, regionName: l.regionName,
     approxLatitude: cell(l.latitude!), approxLongitude: cell(l.longitude!),
-    propertyType: l.propertyType, transactionType: l.transactionType, roomStructure: l.roomStructure,
-    roomCount: l.roomCount,
-    // 백엔드처럼 거래 유형에 맞는 가격만 방문자에게 보인다.
-    salePriceWon: l.transactionType === 'SALE' ? l.salePriceWon : null,
-    depositWon: l.transactionType && l.transactionType !== 'SALE' ? l.depositWon : null,
-    monthlyRentWon: l.transactionType === 'MONTHLY' || l.transactionType === 'SHORT_TERM' ? l.monthlyRentWon : null,
-    areaM2: l.areaM2,
+    depositWon: l.depositWon, monthlyRentWon: l.monthlyRentWon, areaM2: l.areaM2, roomType: l.roomType,
     description: l.description,
   }))
 }
@@ -138,8 +95,8 @@ export const ownerListingHandlers = [
     const time = now()
     const listing: Stored = {
       owner: auth.owner, listingId: crypto.randomUUID(), status: 'DRAFT', title: (title as string).trim(),
-      description: null, address: null, addressDetail: null, buildingName: null, regionName: null, latitude: null,
-      longitude: null, ...emptyDetails, publishedTourId: null, createdAt: time, updatedAt: time,
+      description: null, address: null, regionName: null, latitude: null, longitude: null, depositWon: null,
+      monthlyRentWon: null, areaM2: null, roomType: null, publishedTourId: null, createdAt: time, updatedAt: time,
     }
     listings.set(listing.listingId, listing)
     return json(view(listing))
@@ -163,16 +120,10 @@ export const ownerListingHandlers = [
     if (listing.status === 'HIDDEN') return status(409)
     const body = await request.json() as Record<string, unknown>
     if (!body || typeof body !== 'object') return status(400)
-    if (Object.entries(body).some(([field, value]) => !validField(field, value))) return status(400)
+    if (Object.entries(body).some(([field, value]) => !editable.has(field) || !validField(field, value))) return status(400)
+    if (('latitude' in body) !== ('longitude' in body)) return status(400)
     const next: Stored = { ...listing, ...(body as Partial<EditableListing>), updatedAt: now() }
     if (typeof body.title === 'string') next.title = body.title.trim()
-    for (const field of Object.keys(arraySets) as ('options' | 'maintenanceIncluded')[]) {
-      if (field in body) next[field] = [...(next[field] ?? [])].sort()
-    }
-    if ((next.latitude === null) !== (next.longitude === null)) return status(400)
-    if (next.moveInType !== 'DATE') next.moveInDate = null
-    else if (!next.moveInDate) return status(400)
-    if (next.floor !== null && next.totalFloors !== null && next.floor > next.totalFloors) return status(400)
     if (next.status === 'PUBLISHED' && !hasPublicationFields(next)) return status(409)
     listings.set(next.listingId, next)
     return json(view(next))

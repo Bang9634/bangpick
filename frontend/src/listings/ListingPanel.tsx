@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { ApiError } from '@/lib/api/client'
 import type { Transfer } from '@/media/api'
 import { openPublicTour, type PublicListing } from './api'
-import { formatArea, formatPrice, label, propertyTypeLabels, roomStructureLabels } from './format'
+import { formatArea, formatPrice, roomTypeLabel } from './format'
 import { TourOverlay } from './TourOverlay'
 import { usePublicListing } from './usePublicListings'
 
@@ -59,8 +59,7 @@ export function ListingDetail({ listingId, onBack, backLabel = '돌아가기', s
   if (isPending) return <div className="space-y-3">{back}<p className="text-caption text-muted-foreground">매물 정보를 불러오는 중…</p></div>
   if (error) return <div className="space-y-3">{back}<p role="alert" className="text-caption text-destructive">{error.message}</p></div>
 
-  const facts = [label(propertyTypeLabels, listing.propertyType), label(roomStructureLabels, listing.roomStructure),
-    formatArea(listing.areaM2)].filter(Boolean)
+  const facts = [roomTypeLabel(listing.roomType), formatArea(listing.areaM2)].filter(Boolean)
   return (
     <article className="space-y-5">
       {back}
@@ -69,7 +68,7 @@ export function ListingDetail({ listingId, onBack, backLabel = '돌아가기', s
         <h2 className="text-lead font-semibold">{listing.title}</h2>
       </header>
       <div className="space-y-3">
-        <p className="text-tagline">{formatPrice(listing)}</p>
+        <p className="text-tagline">{formatPrice(listing.depositWon, listing.monthlyRentWon)}</p>
         {facts.length > 0 && (
           <ul className="flex flex-wrap gap-2" aria-label="매물 정보">
             {facts.map(fact => (
@@ -105,7 +104,7 @@ export function ListingList({ listings, onSelect }: { listings: PublicListing[];
             onClick={() => onSelect(listing.listingId)}>
             <span className="block text-body font-semibold">{listing.title}</span>
             <span className="block text-caption text-muted-foreground">
-              {formatPrice(listing)}
+              {formatPrice(listing.depositWon, listing.monthlyRentWon)}
               {listing.regionName && ` · ${listing.regionName}`}
             </span>
           </button>

@@ -2,7 +2,6 @@ package io.bangpick.backend.listing;
 
 import static org.springframework.http.HttpStatus.UNAUTHORIZED;
 
-import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import io.bangpick.backend.auth.MemberPrincipal;
 import io.bangpick.backend.media.ListingMedia;
 import java.math.BigDecimal;
@@ -28,15 +27,15 @@ import tools.jackson.databind.JsonNode;
 class ListingController {
     record CreateRequest(String title) {}
     record PublishRequest(UUID tourId) {}
-    /** 상세 주소·건물명·정확한 좌표는 소유자 본인 응답에만 담는다. 거래 조건과 상세 항목은 펼쳐서 내보낸다. */
+    /** 상세 주소와 정확한 좌표는 소유자 본인 응답에만 담는다. */
     record OwnerListing(UUID listingId, Listing.Status status, String title, String description, String address,
-                        String addressDetail, String buildingName, String regionName, BigDecimal latitude,
-                        BigDecimal longitude, @JsonUnwrapped Listing.Details details, UUID publishedTourId,
+                        String regionName, BigDecimal latitude, BigDecimal longitude, Long depositWon,
+                        Long monthlyRentWon, BigDecimal areaM2, Listing.RoomType roomType, UUID publishedTourId,
                         Instant createdAt, Instant updatedAt) {
         static OwnerListing of(Listing l) {
-            return new OwnerListing(l.id(), l.status(), l.title(), l.description(), l.address(), l.addressDetail(),
-                    l.buildingName(), l.regionName(), l.latitude(), l.longitude(), l.details(), l.publishedTourId(),
-                    l.createdAt(), l.updatedAt());
+            return new OwnerListing(l.id(), l.status(), l.title(), l.description(), l.address(), l.regionName(),
+                    l.latitude(), l.longitude(), l.depositWon(), l.monthlyRentWon(), l.areaM2(), l.roomType(),
+                    l.publishedTourId(), l.createdAt(), l.updatedAt());
         }
     }
     record TourView(UUID tourId, UUID jobId, ListingTour.ReviewStatus reviewStatus, Instant createdAt,

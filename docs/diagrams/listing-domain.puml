@@ -1,6 +1,6 @@
 @startuml listing-domain
-' 결정 0009·0011의 테이블 관계(클래스 다이어그램으로 표현한 ER). V8 마이그레이션까지 반영한다.
-' 파란색은 매물 도메인 테이블, 회색은 기존 테이블이다. 컬럼은 관계와 상태에 필요한 것만 적는다.
+' 결정 0009의 테이블 관계(클래스 다이어그램으로 표현한 ER). V7 마이그레이션과 같다.
+' 파란색은 새로 추가할 테이블, 회색은 기존 테이블이다. 컬럼은 관계와 상태에 필요한 것만 적는다.
 
 skinparam defaultFontSize 13
 skinparam shadowing false
@@ -23,7 +23,7 @@ hide empty members
 
 title
   <size:23>bangpick | 매물과 투어 버전</size>
-  <size:14><color:#475569>결정 0009·0011 · V8 · 2026-12-10</color></size>
+  <size:14><color:#475569>결정 0009 · V7 · 2026-12-09</color></size>
 end title
 
 class "members" as members {
@@ -35,18 +35,10 @@ class "listings" as listings #back:eff6ff;line:60a5fa {
   id
   owner_id
   status : DRAFT | PUBLISHED | HIDDEN
-  title · 거래 유형 · 거래 유형별 가격
-  부동산 유형 · 내부 구조 · 층 · 면적 등 상세 항목
-  address · address_detail · building_name
-  latitude · longitude <color:#b91c1c>· 비공개</color>
+  title · 가격 · 면적 · 방 형태
+  address · latitude · longitude <color:#b91c1c>· 비공개</color>
   approx_latitude · approx_longitude · region_name
   published_tour_id
-}
-
-class "listing_features" as features #back:eff6ff;line:60a5fa {
-  listing_id
-  kind : OPTION | FEE_INCLUDED
-  code <color:#475569>· 코드 목록은 백엔드가 검증</color>
 }
 
 class "media_jobs" as jobs {
@@ -71,7 +63,6 @@ members "0..1" .. "0..*" jobs : 소유\n외래 키 없음
 listings "0..1" -- "0..*" jobs : 재구성 시도
 jobs "1" -- "0..1" tours : RESULT_READY 시 생성
 listings "1" -- "0..*" tours : 검수 대상
-listings "1" -- "0..*" features : 옵션·관리비 포함 항목
 listings "0..1" --> "0..1" tours : 공개 버전\n(APPROVED만)
 
 legend bottom

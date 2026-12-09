@@ -1,8 +1,7 @@
 import { lazy, Suspense, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { kakaoAppKey } from '../kakao'
-import type { PropertyType, RoomStructure, TransactionType } from '../api'
-import { propertyTypeLabels, roomStructureLabels, transactionTypeLabels } from '../format'
+import type { RoomType } from '../api'
 import type { EditableListing, OwnerListing } from './api'
 import { Field, inputClass } from './fields'
 import { useUpdateListing } from './hooks'
@@ -12,8 +11,7 @@ const LocationPicker = lazy(() => import('./LocationPicker'))
 
 type Draft = {
   title: string; description: string; address: string; regionName: string; latitude: string; longitude: string
-  sale: string; deposit: string; rent: string; area: string
-  transactionType: TransactionType | ''; propertyType: PropertyType | ''; roomStructure: RoomStructure | ''
+  deposit: string; rent: string; area: string; roomType: RoomType | ''
 }
 
 /** 금액은 만원 단위로 입력받고 원 단위로 저장한다. */
@@ -23,9 +21,8 @@ const text = (value: number | null) => (value === null ? '' : String(value))
 function draftOf(l: OwnerListing): Draft {
   return {
     title: l.title, description: l.description ?? '', address: l.address ?? '', regionName: l.regionName ?? '',
-    latitude: text(l.latitude), longitude: text(l.longitude), sale: toManwon(l.salePriceWon),
-    deposit: toManwon(l.depositWon), rent: toManwon(l.monthlyRentWon), area: text(l.areaM2),
-    transactionType: l.transactionType ?? '', propertyType: l.propertyType ?? '', roomStructure: l.roomStructure ?? '',
+    latitude: text(l.latitude), longitude: text(l.longitude), deposit: toManwon(l.depositWon),
+    rent: toManwon(l.monthlyRentWon), area: text(l.areaM2), roomType: l.roomType ?? '',
   }
 }
 
@@ -39,13 +36,12 @@ function parse(draft: Draft, listing: OwnerListing): Parsed {
 
   const title = draft.title.trim()
   if (!title) return { changes, error: '제목을 입력하세요.' }
-  const sale = num(draft.sale)
   const deposit = num(draft.deposit)
   const rent = num(draft.rent)
   const area = num(draft.area)
   const latitude = num(draft.latitude)
   const longitude = num(draft.longitude)
-  for (const [value, label] of [[sale, '매매가'], [deposit, '보증금'], [rent, '월세']] as const) {
+  for (const [value, label] of [[deposit, '보증금'], [rent, '월세']] as const) {
     if (value !== null && (!Number.isFinite(value) || value < 0)) return { changes, error: `${label}은 0 이상의 숫자로 입력하세요.` }
   }
   if (area !== null && (!Number.isFinite(area) || area <= 0 || area > 99999.99)) return { changes, error: '면적을 확인하세요.' }
@@ -53,13 +49,12 @@ function parse(draft: Draft, listing: OwnerListing): Parsed {
   if (latitude !== null && (!Number.isFinite(latitude) || Math.abs(latitude) > 90)) return { changes, error: '위도는 -90~90 사이로 입력하세요.' }
   if (longitude !== null && (!Number.isFinite(longitude) || Math.abs(longitude) > 180)) return { changes, error: '경도는 -180~180 사이로 입력하세요.' }
 
-  const won = (manwon: number | null) => (manwon === null ? null : Math.round(manwon * 10_000))
-  // 이 폼이 다루는 필드만 비교한다. 나머지 상세 항목은 그대로 둔다.
-  const next: Partial<EditableListing> = {
+  const next: EditableListing = {
     title, description: str(draft.description), address: str(draft.address), regionName: str(draft.regionName),
-    latitude, longitude, salePriceWon: won(sale), depositWon: won(deposit), monthlyRentWon: won(rent),
-    areaM2: area, transactionType: draft.transactionType || null, propertyType: draft.propertyType || null,
-    roomStructure: draft.roomStructure || null,
+    latitude, longitude,
+    depositWon: deposit === null ? null : Math.round(deposit * 10_000),
+    monthlyRentWon: rent === null ? null : Math.round(rent * 10_000),
+    areaM2: area, roomType: draft.roomType || null,
   }
   for (const key of Object.keys(next) as (keyof EditableListing)[]) {
     if (next[key] !== listing[key]) (changes as Record<string, unknown>)[key] = next[key]
@@ -69,12 +64,7 @@ function parse(draft: Draft, listing: OwnerListing): Parsed {
   return { changes, error: null }
 }
 
-const entries = <T extends string>(labels: Record<T, string>) => Object.entries(labels) as [T, string][]
-
-/** 거래 유형마다 공개에 필요한 가격 칸. 매매는 매매가, 전세는 보증금, 월세·단기임대는 보증금과 월세. */
-const priceFields: Record<TransactionType, ('sale' | 'deposit' | 'rent')[]> = {
-  SALE: ['sale'], JEONSE: ['deposit'], MONTHLY: ['deposit', 'rent'], SHORT_TERM: ['deposit', 'rent'],
-}
+const roomTypes: [RoomType, string][] = [['ONE_ROOM', '원룸'], ['TWO_ROOM', '투룸'], ['OFFICETEL', '오피스텔'], ['OTHER', '기타']]
 
 export function ListingInfoForm({ listing }: { listing: OwnerListing }) {
   const update = useUpdateListing(listing.listingId)
@@ -104,46 +94,19 @@ export function ListingInfoForm({ listing }: { listing: OwnerListing }) {
         </Field>
 
         <div className="grid gap-6 sm:grid-cols-2">
-          <Field label="거래 유형" htmlFor="transactionType" required>
-            <select id="transactionType" className={inputClass} value={draft.transactionType}
-              onChange={e => set({ transactionType: e.target.value as Draft['transactionType'] })}>
-              <option value="">선택하세요</option>
-              {entries(transactionTypeLabels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
-            </select>
+          <Field label="보증금(만원)" htmlFor="deposit" required>
+            <input id="deposit" className={inputClass} inputMode="decimal" value={draft.deposit} placeholder="예: 1000"
+              onChange={e => set({ deposit: e.target.value })} />
           </Field>
-          <Field label="부동산 유형" htmlFor="propertyType">
-            <select id="propertyType" className={inputClass} value={draft.propertyType}
-              onChange={e => set({ propertyType: e.target.value as Draft['propertyType'] })}>
-              <option value="">선택 안 함</option>
-              {entries(propertyTypeLabels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
-            </select>
+          <Field label="월세(만원)" htmlFor="rent" required hint="전세는 0을 입력하세요.">
+            <input id="rent" className={inputClass} inputMode="decimal" value={draft.rent} placeholder="예: 60"
+              onChange={e => set({ rent: e.target.value })} />
           </Field>
-          {draft.transactionType && priceFields[draft.transactionType].includes('sale') && (
-            <Field label="매매가(만원)" htmlFor="sale" required>
-              <input id="sale" className={inputClass} inputMode="decimal" value={draft.sale} placeholder="예: 35000"
-                onChange={e => set({ sale: e.target.value })} />
-            </Field>
-          )}
-          {draft.transactionType && priceFields[draft.transactionType].includes('deposit') && (
-            <Field label="보증금(만원)" htmlFor="deposit" required>
-              <input id="deposit" className={inputClass} inputMode="decimal" value={draft.deposit} placeholder="예: 1000"
-                onChange={e => set({ deposit: e.target.value })} />
-            </Field>
-          )}
-          {draft.transactionType && priceFields[draft.transactionType].includes('rent') && (
-            <Field label="월세(만원)" htmlFor="rent" required>
-              <input id="rent" className={inputClass} inputMode="decimal" value={draft.rent} placeholder="예: 60"
-                onChange={e => set({ rent: e.target.value })} />
-            </Field>
-          )}
-          {!draft.transactionType && (
-            <p className="self-end text-caption text-muted-foreground sm:col-span-2">거래 유형을 고르면 필요한 가격 칸이 나타납니다.</p>
-          )}
-          <Field label="내부 구조" htmlFor="roomStructure">
-            <select id="roomStructure" className={inputClass} value={draft.roomStructure}
-              onChange={e => set({ roomStructure: e.target.value as Draft['roomStructure'] })}>
+          <Field label="방 형태" htmlFor="roomType">
+            <select id="roomType" className={inputClass} value={draft.roomType}
+              onChange={e => set({ roomType: e.target.value as Draft['roomType'] })}>
               <option value="">선택 안 함</option>
-              {entries(roomStructureLabels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+              {roomTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </Field>
           <Field label="전용 면적(㎡)" htmlFor="area">
