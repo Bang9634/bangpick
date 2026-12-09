@@ -336,6 +336,7 @@ class ListingFlowTests {
         call(400, patch(path).with(csrf()), owner, Map.of("minContractMonths", 0));
         call(400, patch(path).with(csrf()), owner, Map.of("approvalDate", "2015-02-30"));
         call(400, patch(path).with(csrf()), owner, Map.of("approvalDate", "20150302"));
+        call(400, patch(path).with(csrf()), owner, Map.of("approvalDate", "0000-01-01"));
         call(400, patch(path).with(csrf()), owner, Map.of("parkingAvailable", "yes"));
         call(400, patch(path).with(csrf()), owner, Map.of("moveInType", "DATE"));
         call(400, patch(path).with(csrf()), owner, Map.of("direction", "NORTH"));

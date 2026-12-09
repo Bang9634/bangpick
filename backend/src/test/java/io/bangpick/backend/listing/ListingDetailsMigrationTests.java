@@ -26,6 +26,11 @@ class ListingDetailsMigrationTests {
         String twoRoom = insert(jdbc, owner, "TWO_ROOM", 0L);
         String officetel = insert(jdbc, owner, "OFFICETEL", null);
         String other = insert(jdbc, owner, "OTHER", 1L);
+        // 보증금·월세 0원으로 공개됐던 매물은 새 공개 조건을 만족하지 못해 비공개로 내려간다.
+        String zeroPublished = insert(jdbc, owner, "ONE_ROOM", 0L);
+        jdbc.update("UPDATE listings SET status = 'PUBLISHED', deposit_won = 0 WHERE id = ?", zeroPublished);
+        String validPublished = insert(jdbc, owner, "ONE_ROOM", 500_000L);
+        jdbc.update("UPDATE listings SET status = 'PUBLISHED', deposit_won = 10000000 WHERE id = ?", validPublished);
 
         Flyway.configure().dataSource(dataSource).load().migrate();
 
@@ -37,6 +42,10 @@ class ListingDetailsMigrationTests {
                 .containsEntry("TRANSACTION_TYPE", null).containsEntry("ROOM_COUNT", null);
         assertThat(row(jdbc, other)).containsEntry("PROPERTY_TYPE", null).containsEntry("ROOM_STRUCTURE", null)
                 .containsEntry("ROOM_COUNT", null).containsEntry("TRANSACTION_TYPE", "MONTHLY");
+        assertThat(jdbc.queryForObject("SELECT status FROM listings WHERE id = ?", String.class, zeroPublished))
+                .isEqualTo("DRAFT");
+        assertThat(jdbc.queryForObject("SELECT status FROM listings WHERE id = ?", String.class, validPublished))
+                .isEqualTo("PUBLISHED");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS"
                 + " WHERE UPPER(TABLE_NAME) = 'LISTINGS' AND UPPER(COLUMN_NAME) = 'ROOM_TYPE'", Integer.class)).isZero();
     }

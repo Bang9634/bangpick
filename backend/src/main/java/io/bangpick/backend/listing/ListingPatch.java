@@ -183,11 +183,15 @@ final class ListingPatch {
     private static LocalDate date(JsonNode value, String field) {
         if (value.isNull()) return null;
         if (!value.isString() || !DATE.matcher(value.asString()).matches()) throw badRequest(field + " must be YYYY-MM-DD");
+        LocalDate date;
         try {
-            return LocalDate.parse(value.asString());
+            date = LocalDate.parse(value.asString());
         } catch (DateTimeParseException invalid) {
             throw badRequest(field + " is not a valid date");
         }
+        // MySQL DATE의 범위(1000-01-01~9999-12-31) 밖은 저장 단계에서 500이 되므로 미리 거른다.
+        if (date.getYear() < 1000) throw badRequest(field + " is out of range");
+        return date;
     }
 
     private static <E extends Enum<E>> E code(JsonNode value, String field, Class<E> type) {
