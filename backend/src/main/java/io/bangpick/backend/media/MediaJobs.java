@@ -21,6 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 class MediaJobs {
     private static final long MAX_VIDEO = 512L * 1024 * 1024;
     private static final long MAX_PLY = 256L * 1024 * 1024;
+    private static final long MAX_COLLISION = 64L * 1024 * 1024;
     private static final Duration LEASE_DURATION = Duration.ofHours(6);
     private static final Duration READ_GRANT_DURATION = Duration.ofMinutes(5);
     private static final Duration WRITE_GRANT_DURATION = Duration.ofMinutes(15);
@@ -147,11 +148,18 @@ class MediaJobs {
                 job.attemptCount(), waitingForRetry ? job.availableAt() : null);
     }
 
-    public MediaTransfer preview(String owner, UUID id) {
+    /** 미리보기 응답. 기존 transfer 형식에 충돌 파일 읽기 정보(collision)를 더한다. */
+    public record Preview(java.net.URI url, String method, Instant expiresAt, long sizeBytes, MediaTransfer collision) {
+        @Override public String toString() { return "Preview[sizeBytes=" + sizeBytes + "]"; }
+    }
+
+    public Preview preview(String owner, UUID id) {
         MediaJob job = owned(load(id), owner);
         if (job.status() != Status.RESULT_READY) throw conflict("The PLY result is not ready");
         // RESULT_READY는 저장 확인 상태다. 이 링크는 소유자 전용 미리보기에 쓴다.
-        return grant(job.resultKey(), READ, Instant.now().plus(READ_GRANT_DURATION), job.resultBytes());
+        var files = ListingMedia.readFiles(storage, job, Instant.now().plus(READ_GRANT_DURATION));
+        MediaTransfer ply = files.transfer();
+        return new Preview(ply.url(), ply.method(), ply.expiresAt(), ply.sizeBytes(), files.collision());
     }
 
     /** 작업 한 건을 점유하고 ID를 반환한다. 점유는 GPU 실행 시작이나 전역 GPU 용량 확보를 뜻하지 않는다. */
@@ -190,6 +198,7 @@ class MediaJobs {
             throw conflict("The job is not yet available");
         }
         storage.revoke(job.resultGrantId());
+        storage.revoke(job.collisionGrantId());
         UUID lease = UUID.randomUUID();
         Instant leaseExpires = now.plus(LEASE_DURATION).truncatedTo(ChronoUnit.SECONDS);
         Claim response = inputGrant(job, lease, leaseExpires, now);
@@ -268,6 +277,7 @@ class MediaJobs {
         Status next = retry ? Status.QUEUED : Status.FAILED;
         Instant available = retry ? retryAt(now, job.attemptCount()) : null;
         storage.revoke(job.resultGrantId());
+        storage.revoke(job.collisionGrantId());
         if (repository.recordExpiredRecovery(id, lease, now, next, available) != 1) {
             throw conflict("The expired lease changed during recovery");
         }
@@ -307,6 +317,8 @@ class MediaJobs {
         requireLease(job, lease);
         requireActiveLease(job);
         storage.revoke(job.resultGrantId());
+        // 결과 키가 바뀌므로 이전 결과에 붙은 충돌 파일 쓰기 권한도 회수한다.
+        storage.revoke(job.collisionGrantId());
         Instant writeDeadline = Instant.now().plus(WRITE_GRANT_DURATION).truncatedTo(ChronoUnit.SECONDS);
         Instant expires = writeDeadline.isBefore(job.leaseExpiresAt()) ? writeDeadline : job.leaseExpiresAt();
         // 재업로드는 새 객체 키를 사용해 이전 시도의 결과 파일과 섞이지 않게 한다.
@@ -316,8 +328,36 @@ class MediaJobs {
         return new MediaTransfer(grant.url(), "PUT", expires, bytes);
     }
 
+    /**
+     * 현재 결과와 같은 접두사의 충돌 파일(room.collision.glb) 쓰기 권한. 결과 업로드 권한을 먼저 받아야 한다.
+     * 다시 호출하면 이전 권한을 회수하고 같은 키로 새 권한을 준다.
+     */
+    @Transactional
+    public MediaTransfer startCollision(UUID id, UUID lease, Long bytes) {
+        checkSize(bytes, MAX_COLLISION);
+        MediaJob job = loadForUpdate(id);
+        requireLease(job, lease);
+        requireActiveLease(job);
+        if (job.resultKey() == null || !job.resultKey().endsWith("/room.ply")) {
+            throw conflict("Request a result upload grant first");
+        }
+        storage.revoke(job.collisionGrantId());
+        Instant writeDeadline = Instant.now().plus(WRITE_GRANT_DURATION).truncatedTo(ChronoUnit.SECONDS);
+        Instant expires = writeDeadline.isBefore(job.leaseExpiresAt()) ? writeDeadline : job.leaseExpiresAt();
+        String key = job.resultKey().substring(0, job.resultKey().length() - "room.ply".length()) + "room.collision.glb";
+        var grant = storage.grant(key, WRITE, expires);
+        repository.recordCollisionUpload(id, grant.id(), key, bytes);
+        return new MediaTransfer(grant.url(), "PUT", expires, bytes);
+    }
+
     @Transactional
     public JobView finishResult(UUID id, UUID lease) {
+        return finishResult(id, lease, false);
+    }
+
+    /** skipCollision이면 충돌 파일 없이 PLY만 확인해 완료한다(GLB 업로드 실패 시 PLY 재업로드를 피하기 위함). */
+    @Transactional
+    public JobView finishResult(UUID id, UUID lease, boolean skipCollision) {
         MediaJob job = loadForUpdate(id);
         requireLease(job, lease);
         // 이미 완료된 동일 점유의 응답만 만료 후 재확인할 수 있다. 미완료 작업에는 유효한 점유가 필요하다.
@@ -329,7 +369,10 @@ class MediaJobs {
             throw new ResponseStatusException(SERVICE_UNAVAILABLE, "Listings are not available");
         }
         storage.revoke(job.resultGrantId());
+        storage.revoke(job.collisionGrantId());
         verifySize(job.resultKey(), job.resultBytes());
+        if (skipCollision) repository.clearCollision(id);
+        else if (job.collisionKey() != null) verifySize(job.collisionKey(), job.collisionBytes());
         repository.markResultReady(id);
         // 같은 트랜잭션에서 투어 버전을 만든다. 완료 재보고는 위에서 먼저 반환되므로 한 번만 실행된다.
         if (job.listingId() != null) listings.resultReady(job.listingId(), id);

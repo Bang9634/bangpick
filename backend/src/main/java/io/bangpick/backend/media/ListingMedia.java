@@ -22,6 +22,31 @@ public class ListingMedia {
         @Override public String toString() { return "ResultLink[redacted]"; }
     }
 
+    /** 재구성 결과의 PLY와, 있으면 충돌 GLB 읽기 정보. 회수용 권한 ID를 모두 담는다. */
+    public record ResultFiles(MediaTransfer transfer, MediaTransfer collision, List<String> grantIds) {
+        @Override public String toString() { return "ResultFiles[redacted]"; }
+    }
+
+    /**
+     * PLY와 충돌 GLB의 읽기 권한을 같은 만료 시각으로 발급한다. 둘째 발급이 실패하면 첫째를 회수한다.
+     */
+    static ResultFiles readFiles(MediaStorage storage, MediaJob job, Instant expires) {
+        var ply = storage.grant(job.resultKey(), READ, expires);
+        MediaTransfer collision = null;
+        List<String> ids = new java.util.ArrayList<>(List.of(ply.id()));
+        if (job.collisionKey() != null) {
+            try {
+                var glb = storage.grant(job.collisionKey(), READ, expires);
+                ids.add(glb.id());
+                collision = new MediaTransfer(glb.url(), "GET", expires, job.collisionBytes());
+            } catch (RuntimeException failure) {
+                storage.revoke(ply.id());
+                throw failure;
+            }
+        }
+        return new ResultFiles(new MediaTransfer(ply.url(), "GET", expires, job.resultBytes()), collision, List.copyOf(ids));
+    }
+
     private final MediaJobRepository repository;
     private final MediaStorage storage;
 
@@ -37,13 +62,14 @@ public class ListingMedia {
         }).toList();
     }
 
-    /** RESULT_READY 작업의 결과 파일에 5분 읽기 권한을 발급한다. 결과가 없으면 비어 있다. */
-    public Optional<ResultLink> readResult(UUID jobId) {
-        return repository.findById(jobId).filter(job -> job.status() == Status.RESULT_READY).map(job -> {
-            Instant expires = Instant.now().plus(READ_GRANT_DURATION);
-            var grant = storage.grant(job.resultKey(), READ, expires);
-            return new ResultLink(new MediaTransfer(grant.url(), "GET", expires, job.resultBytes()), grant.id());
-        });
+    /** RESULT_READY 작업의 결과 파일(PLY와 충돌 GLB)에 5분 읽기 권한을 발급한다. 결과가 없으면 비어 있다. */
+    public Optional<ResultFiles> readResult(UUID jobId) {
+        return repository.findById(jobId).filter(job -> job.status() == Status.RESULT_READY)
+                .map(job -> readFiles(storage, job, Instant.now().plus(READ_GRANT_DURATION)));
+    }
+
+    public void revoke(ResultFiles files) {
+        for (String id : files.grantIds()) storage.revoke(id);
     }
 
     public void revoke(ResultLink link) {
