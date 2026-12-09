@@ -96,7 +96,12 @@ export function parseDraft(draft: Draft, listing: OwnerListing): Parsed {
         if (spec.maxLength && text.length > spec.maxLength) return { changes: {}, error: `${spec.label}은 ${spec.maxLength}자까지입니다.` }
         next[key] = text
         break
-      case 'code': case 'date':
+      case 'code':
+        next[key] = text
+        break
+      case 'date':
+        // 백엔드는 1000년 이후 YYYY-MM-DD만 받는다.
+        if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(text)) return { changes: {}, error: `${spec.label} 날짜를 확인하세요.` }
         next[key] = text
         break
       case 'bool':

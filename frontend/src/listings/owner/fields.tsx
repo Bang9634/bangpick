@@ -12,7 +12,7 @@ export function Field({ label, htmlFor, hint, required, children }: FieldProps) 
         {label}{required && <span className="ml-1 font-normal text-muted-foreground">공개 필수</span>}
       </label>
       {children}
-      {hint && <p className="text-fine text-muted-foreground">{hint}</p>}
+      {hint && <p id={`${htmlFor}-hint`} className="text-fine text-muted-foreground">{hint}</p>}
     </div>
   )
 }

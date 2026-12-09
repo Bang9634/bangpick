@@ -118,49 +118,60 @@ export function useDeleteListing(listingId: string) {
   })
 }
 
-/** 사진 읽기 URL은 5분이면 만료되므로 4분이 지나면 다시 받는다. */
+/** 사진 읽기 URL은 5분이면 만료되므로 4분이 지나면 다시 받는다. 권한 없음·스토리지 꺼짐 같은 오류면 멈춘다. */
 export function usePhotos(listingId: string) {
   return useQuery({
     queryKey: ownerKeys.photos(listingId),
     queryFn: ({ signal }) => getPhotos(listingId, signal),
     staleTime: 4 * 60_000,
-    refetchInterval: 4 * 60_000,
+    refetchInterval: query => (permanent(query.state.error) || isUnavailable(query.state.error) ? false : 4 * 60_000),
   })
+}
+
+const isUnavailable = (error: Error | null) => error instanceof ApiError && error.status === 503
+
+/** 사진이 바뀌면 등록자 목록과, 공개 중일 수 있는 방문자 상세 캐시를 다시 읽게 한다. */
+function usePhotoChanged(listingId: string) {
+  const queryClient = useQueryClient()
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: ownerKeys.photos(listingId) })
+    void queryClient.invalidateQueries({ queryKey: ['public-listing', listingId] })
+  }
 }
 
 /** 사진 한 장을 올린다: 시작 → OCI에 직접 PUT → 완료. 줄이기는 호출하는 쪽에서 끝낸 뒤 넘긴다. */
 export function useUploadPhoto(listingId: string) {
-  const queryClient = useQueryClient()
+  const changed = usePhotoChanged(listingId)
   return useMutation({
     mutationFn: async ({ blob, contentType, signal }: { blob: Blob; contentType: string; signal?: AbortSignal }) => {
       const started = await startPhoto(listingId, contentType, blob.size, signal)
       await objectTransfer(started.transfer, 'PUT', blob, signal)
       return completePhoto(listingId, started.photoId, signal)
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ownerKeys.photos(listingId) }),
+    onSettled: changed,
   })
 }
 
 export function useCompletePhoto(listingId: string) {
-  const queryClient = useQueryClient()
+  const changed = usePhotoChanged(listingId)
   return useMutation({
     mutationFn: (photoId: string) => completePhoto(listingId, photoId),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ownerKeys.photos(listingId) }),
+    onSettled: changed,
   })
 }
 
 export function useReorderPhotos(listingId: string) {
-  const queryClient = useQueryClient()
+  const changed = usePhotoChanged(listingId)
   return useMutation({
     mutationFn: (photoIds: string[]) => reorderPhotos(listingId, photoIds),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ownerKeys.photos(listingId) }),
+    onSettled: changed,
   })
 }
 
 export function useDeletePhoto(listingId: string) {
-  const queryClient = useQueryClient()
+  const changed = usePhotoChanged(listingId)
   return useMutation({
     mutationFn: (photoId: string) => deletePhoto(listingId, photoId),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ownerKeys.photos(listingId) }),
+    onSettled: changed,
   })
 }

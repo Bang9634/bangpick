@@ -1,5 +1,5 @@
 import { Check, ChevronLeft, Circle } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { RequireMember } from '@/auth/RequireMember'
 import { Button } from '@/components/ui/button'
@@ -27,7 +27,8 @@ function ManageListing() {
       {isPending ? <p className="mt-6 text-caption text-muted-foreground">불러오는 중…</p>
         : error ? <p role="alert" className="mt-6 text-body text-destructive">{error.message}</p>
         : (
-          <>
+          // 다른 매물로 옮기면 입력 중이던 내용·확인 상태가 남지 않도록 매물마다 새로 그린다.
+          <Fragment key={listing.listingId}>
             <header className="mt-3 flex flex-wrap items-center gap-3">
               <h1 className="text-title">{listing.title}</h1>
               <ListingStatusBadge status={listing.status} />
@@ -53,7 +54,7 @@ function ManageListing() {
               <ScenesSection listing={listing} />
             </Section>
             {listing.status === 'DRAFT' && <DeleteListing listingId={listing.listingId} />}
-          </>
+          </Fragment>
         )}
     </main>
   )

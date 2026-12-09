@@ -62,7 +62,8 @@ export function ListingInfoForm({ listing }: { listing: OwnerListing }) {
           <Select {...props} name="directionBasis" labels={directionBasisLabels} />
           <Select {...props} name="heatingType" labels={heatingLabels} />
           <Field label={fieldSpecs.approvalDate.label} htmlFor="approvalDate" hint="방문자에게는 연도만 보입니다.">
-            <input id="approvalDate" type="date" className={inputClass} value={text('approvalDate')}
+            <input id="approvalDate" type="date" min="1000-01-01" max="9999-12-31" aria-describedby="approvalDate-hint"
+              className={inputClass} value={text('approvalDate')}
               onChange={e => set({ approvalDate: e.target.value })} />
           </Field>
         </Group>
@@ -76,7 +77,8 @@ export function ListingInfoForm({ listing }: { listing: OwnerListing }) {
           <Select {...props} name="moveInType" labels={moveInLabels} />
           {draft.moveInType === 'DATE' && (
             <Field label={fieldSpecs.moveInDate.label} htmlFor="moveInDate">
-              <input id="moveInDate" type="date" className={inputClass} value={text('moveInDate')}
+              <input id="moveInDate" type="date" min="1000-01-01" max="9999-12-31" className={inputClass}
+                value={text('moveInDate')}
                 onChange={e => set({ moveInDate: e.target.value })} />
             </Field>
           )}
@@ -159,6 +161,7 @@ function TextInput({ draft, set, name, hint, wide, placeholder }: InputProps & {
     <div className={cn(wide && 'sm:col-span-2')}>
       <Field label={spec.label} htmlFor={name} hint={hint} required={publicationKeys.has(name)}>
         <input id={name} className={inputClass} value={draft[name] as string} placeholder={placeholder}
+          aria-describedby={hint ? `${name}-hint` : undefined}
           maxLength={'maxLength' in spec ? spec.maxLength : undefined} onChange={e => set({ [name]: e.target.value })} />
       </Field>
     </div>
@@ -169,8 +172,10 @@ function NumberInput({ draft, set, name, hint, unit }: InputProps & { unit?: str
   const spec = fieldSpecs[name]
   return (
     <Field label={unit ? `${spec.label}(${unit})` : spec.label} htmlFor={name} hint={hint} required={publicationKeys.has(name)}>
-      <input id={name} className={inputClass} inputMode="decimal" value={draft[name] as string}
-        onChange={e => set({ [name]: e.target.value })} />
+      {/* iOS의 숫자 키패드(decimal)에는 마이너스가 없어 음수(지하층·남반구 좌표)를 받는 칸은 일반 키보드를 쓴다. */}
+      <input id={name} className={inputClass} value={draft[name] as string}
+        inputMode={'min' in spec && (spec.min as number) < 0 ? 'text' : 'decimal'}
+        aria-describedby={hint ? `${name}-hint` : undefined} onChange={e => set({ [name]: e.target.value })} />
     </Field>
   )
 }
@@ -178,7 +183,8 @@ function NumberInput({ draft, set, name, hint, unit }: InputProps & { unit?: str
 function Select({ draft, set, name, hint, labels, placeholder = '선택 안 함' }: InputProps & { labels: Record<string, string>; placeholder?: string }) {
   return (
     <Field label={fieldSpecs[name].label} htmlFor={name} hint={hint} required={publicationKeys.has(name)}>
-      <select id={name} className={inputClass} value={draft[name] as string} onChange={e => set({ [name]: e.target.value })}>
+      <select id={name} className={inputClass} value={draft[name] as string} aria-describedby={hint ? `${name}-hint` : undefined}
+        onChange={e => set({ [name]: e.target.value })}>
         <option value="">{placeholder}</option>
         {Object.entries(labels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
       </select>
@@ -186,21 +192,22 @@ function Select({ draft, set, name, hint, labels, placeholder = '선택 안 함'
   )
 }
 
-/** 예·아니요와 "미확인"을 구분한다. 미확인은 방문자에게 표시하지 않는다. */
+/** 예·아니요와 "미확인"을 구분한다. 미확인은 방문자에게 표시하지 않는다. 네이티브 라디오라 방향키로 고를 수 있다. */
 function Toggle({ draft, set, name }: InputProps) {
   const value = draft[name] as string
   const choices: [string, string][] = [['', '미확인'], ['true', '가능'], ['false', '불가']]
   return (
     <fieldset className="space-y-1.5">
       <legend className="text-caption font-semibold">{fieldSpecs[name].label}</legend>
-      <div className="inline-flex rounded-full border p-0.5" role="radiogroup" aria-label={fieldSpecs[name].label}>
+      <div className="inline-flex rounded-full border p-0.5 has-disabled:opacity-50">
         {choices.map(([choice, text]) => (
-          <button key={choice || 'unknown'} type="button" role="radio" aria-checked={value === choice}
-            onClick={() => set({ [name]: choice })}
-            className={cn('h-9 rounded-full px-4 text-caption transition-colors',
+          <label key={choice || 'unknown'}
+            className={cn('relative inline-flex h-9 cursor-pointer items-center rounded-full px-4 text-caption transition-colors has-focus-visible:outline-2 has-focus-visible:outline-ring',
               value === choice ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground')}>
+            <input type="radio" name={name} value={choice} checked={value === choice} className="sr-only"
+              onChange={() => set({ [name]: choice })} />
             {text}
-          </button>
+          </label>
         ))}
       </div>
     </fieldset>

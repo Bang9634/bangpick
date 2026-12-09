@@ -24,21 +24,27 @@ export async function preparePhoto(file: File): Promise<PreparedPhoto> {
   } catch {
     throw new Error('사진을 읽지 못했습니다. JPEG·PNG·WebP 사진인지 확인하세요.')
   }
-  const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height))
   const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale))
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale))
-  const context = canvas.getContext('2d')
-  if (!context) throw new Error('이 브라우저에서는 사진을 줄일 수 없습니다.')
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-  bitmap.close()
+  try {
+    const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height))
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('이 브라우저에서는 사진을 줄일 수 없습니다.')
+    // JPEG로 만들 때 투명한 부분이 검게 되지 않도록 흰 바탕을 깐다.
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, canvas.width, canvas.height)
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+  } finally {
+    bitmap.close()
+  }
 
   for (const quality of [0.85, 0.7, 0.55]) {
     const webp = await encode(canvas, 'image/webp', quality)
     // WebP를 지원하지 않으면 다른 형식(PNG)이 나오므로 JPEG로 다시 만든다.
     const blob = webp?.type === 'image/webp' ? webp : await encode(canvas, 'image/jpeg', quality)
-    if (blob && blob.size <= MAX_PHOTO_BYTES) {
-      return { blob, contentType: blob.type === 'image/webp' ? 'image/webp' : 'image/jpeg' }
+    if (blob && (blob.type === 'image/webp' || blob.type === 'image/jpeg') && blob.size <= MAX_PHOTO_BYTES) {
+      return { blob, contentType: blob.type }
     }
   }
   throw new Error('사진을 5MB 이하로 줄이지 못했습니다.')

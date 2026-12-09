@@ -27,12 +27,14 @@ export function PhotosSection({ listing }: { listing: OwnerListing }) {
   const ready = photos.filter(photo => photo.status === 'READY')
   const pending = photos.filter(photo => photo.status === 'UPLOADING')
   const remaining = MAX_PHOTOS - photos.length
-  const busy = progress !== null || reorder.isPending || remove.isPending
+  const busy = progress !== null || reorder.isPending || remove.isPending || complete.isPending
 
   /** 여러 장을 고르면 한 장씩 차례로 줄여 올린다. 남은 자리보다 많으면 앞에서부터 올린다. */
   const choose = async (event: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files ?? []).slice(0, Math.max(0, remaining))
+    const chosen = Array.from(event.target.files ?? [])
+    const files = chosen.slice(0, Math.max(0, remaining))
     event.target.value = ''
+    const skipped = chosen.length - files.length
     if (files.length === 0) return
     abortRef.current = new AbortController()
     const failed: string[] = []
@@ -46,6 +48,7 @@ export function PhotosSection({ listing }: { listing: OwnerListing }) {
         failed.push(`${file.name}: ${failure instanceof Error ? failure.message : '올리지 못했습니다.'}`)
       }
     }
+    if (skipped > 0) failed.push(`남은 자리가 ${remaining}장이라 ${skipped}장은 올리지 않았습니다.`)
     setFailures(failed)
     setProgress(null)
   }
