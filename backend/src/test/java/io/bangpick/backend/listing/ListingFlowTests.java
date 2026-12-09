@@ -446,6 +446,17 @@ class ListingFlowTests {
     }
 
     @Test
+    void photoUploadGrantIsRevokedWhenTheListingIsHiddenWhileIssuing() throws Exception {
+        var owner = session(member("USER"));
+        String listing = createListing(owner, "업로드 중 숨김");
+        storage.afterGrant(() -> jdbc.update("UPDATE listings SET status = 'HIDDEN' WHERE id = ?", listing));
+        call(409, post("/api/listings/" + listing + "/photos").with(csrf()), owner,
+                Map.of("contentType", "image/jpeg", "sizeBytes", 10));
+        assertThat(storage.hasGrant("photos/" + listing, "WRITE")).isFalse();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM listing_photos WHERE listing_id = ?", Integer.class, listing)).isZero();
+    }
+
+    @Test
     void ownerDeletesOnlyDraftListingsAndDeletedListingsDisappear() throws Exception {
         var owner = session(member("USER"));
         String published = publishedListing(owner, 37.5, 127.0);

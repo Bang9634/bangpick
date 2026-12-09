@@ -46,8 +46,10 @@ final class ListingPhotoRepository {
                 """, id.toString(), listingId.toString(), key, contentType, sizeBytes, now.getEpochSecond());
     }
 
-    void saveGrant(UUID id, String grantId) {
-        jdbc.update("UPDATE listing_photos SET upload_grant_id = ? WHERE id = ?", grantId, id.toString());
+    /** 아직 UPLOADING인 행에만 권한 ID를 기록한다. 그사이 지워졌으면 false. */
+    boolean saveGrant(UUID id, String grantId) {
+        return jdbc.update("UPDATE listing_photos SET upload_grant_id = ? WHERE id = ? AND status = 'UPLOADING'",
+                grantId, id.toString()) == 1;
     }
 
     /** UPLOADING 사진만 READY로 바꾸고 맨 뒤 순서를 준다. 바꿨으면 true. */

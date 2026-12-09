@@ -9,7 +9,7 @@ CREATE TABLE listing_photos (
     size_bytes BIGINT NOT NULL,
     status VARCHAR(20) NOT NULL,
     sort_order INT NULL,
-    upload_grant_id VARCHAR(200) NULL,
+    upload_grant_id VARCHAR(4096) NULL,
     created_at BIGINT NOT NULL,
     CONSTRAINT uq_listing_photos_key UNIQUE (object_key),
     CONSTRAINT fk_listing_photos_listing FOREIGN KEY (listing_id) REFERENCES listings (id),

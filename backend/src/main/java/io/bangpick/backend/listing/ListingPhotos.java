@@ -50,18 +50,29 @@ class ListingPhotos {
     /** 숨긴 매물도 조회할 수 있다. READY 사진마다 5분 읽기 URL을 담는다. */
     List<PhotoView> list(UUID owner, UUID listingId) {
         ListingMedia files = requireMedia();
-        List<ListingPhoto> rows = tx.execute(status -> {
-            listings.lockOwned(owner, listingId);
-            return photos.findByListing(listingId);
-        });
-        return rows.stream().map(photo -> view(files, photo)).toList();
+        // 읽기만 하므로 매물 행을 잠그지 않는다.
+        listings.owned(owner, listingId);
+        List<ListingMedia.ResultLink> issued = new ArrayList<>();
+        List<PhotoView> result = new ArrayList<>();
+        try {
+            for (ListingPhoto photo : photos.findByListing(listingId)) {
+                if (photo.status() != ListingPhoto.Status.READY) { result.add(new PhotoView(photo, null)); continue; }
+                var link = files.grantRead(photo.objectKey(), photo.sizeBytes());
+                issued.add(link);
+                result.add(new PhotoView(photo, link.transfer()));
+            }
+        } catch (RuntimeException failure) {
+            revokeAll(files, issued);
+            throw failure;
+        }
+        return result;
     }
 
     Started start(UUID owner, UUID listingId, String contentType, Long sizeBytes) {
+        ListingMedia files = requireMedia();
         String extension = contentType == null ? null : EXTENSIONS.get(contentType);
         if (extension == null) throw badRequest("Send image/jpeg or image/webp");
         if (sizeBytes == null || sizeBytes <= 0 || sizeBytes > MAX_BYTES) throw badRequest("A photo must be 1 byte to 5 MiB");
-        ListingMedia files = requireMedia();
         UUID photoId = UUID.randomUUID();
         String key = "photos/" + listingId + "/" + photoId + "." + extension;
         tx.executeWithoutResult(status -> {
@@ -77,19 +88,21 @@ class ListingPhotos {
             tx.executeWithoutResult(status -> photos.delete(photoId));
             throw failure;
         }
-        // 권한을 만드는 사이 매물이 지워졌으면 권한을 회수하고 없는 매물로 응답한다.
-        boolean saved = Boolean.TRUE.equals(tx.execute(status -> {
-            try {
-                listings.lockOwned(owner, listingId);
-            } catch (ResponseStatusException gone) {
-                return false;
-            }
-            photos.saveGrant(photoId, upload.grantId());
-            return true;
-        }));
-        if (!saved) {
+        // 권한을 만드는 사이 매물이 숨겨지거나 지워졌거나 사진 행이 지워졌으면, 또는 기록이 실패하면
+        // 발급한 권한을 회수하고 빈 행을 정리한 뒤 오류를 전한다.
+        try {
+            tx.executeWithoutResult(status -> {
+                listings.lockEditable(owner, listingId);
+                if (!photos.saveGrant(photoId, upload.grantId())) throw missing();
+            });
+        } catch (RuntimeException failure) {
             files.revoke(upload);
-            throw missing();
+            try {
+                tx.executeWithoutResult(status -> photos.delete(photoId));
+            } catch (RuntimeException ignored) {
+                log.warn("Could not remove the unused photo row {}", photoId);
+            }
+            throw failure;
         }
         return new Started(photoId, upload.transfer());
     }
@@ -116,6 +129,7 @@ class ListingPhotos {
     }
 
     void reorder(UUID owner, UUID listingId, List<UUID> photoIds) {
+        requireMedia();
         if (photoIds == null) throw badRequest("Send photoIds");
         tx.executeWithoutResult(status -> {
             listings.lockEditable(owner, listingId);
@@ -128,7 +142,10 @@ class ListingPhotos {
         });
     }
 
-    /** 쓰기 권한 회수 → 객체 삭제 → 행 삭제 순서다. 객체 삭제가 실패하면 행이 남아 다시 지울 수 있다. */
+    /**
+     * 쓰기 권한 회수 → 객체 삭제 → 행 삭제 순서다. 객체 삭제가 실패하면 행이 남아 다시 지울 수 있다.
+     * 같은 UPLOADING 사진에 완료와 삭제가 겹치면 객체 없는 READY 행이 잠깐 보일 수 있으나, 삭제가 끝나면 사라진다.
+     */
     void delete(UUID owner, UUID listingId, UUID photoId) {
         ListingMedia files = requireMedia();
         ListingPhoto photo = tx.execute(status -> {
@@ -167,6 +184,8 @@ class ListingPhotos {
      * 공개 매물의 READY 사진마다 읽기 URL을 발급한 뒤 공개 상태를 다시 확인한다. 그사이 공개가 끝났으면
      * 모두 회수하고 404, 발급이 중간에 실패하면 회수하고 사진 없이 응답한다.
      */
+    @org.springframework.transaction.annotation.Transactional(
+            propagation = org.springframework.transaction.annotation.Propagation.NEVER)
     List<PublicPhoto> publicPhotos(UUID listingId) {
         ListingMedia files = media.getIfAvailable();
         if (files == null) return List.of();
@@ -195,8 +214,9 @@ class ListingPhotos {
         for (var link : links) {
             try {
                 files.revoke(link);
-            } catch (RuntimeException ignored) {
-                // 회수 실패는 URL 만료(5분)로 끝난다. 다른 URL의 회수는 계속한다.
+            } catch (RuntimeException failure) {
+                // 회수 실패는 URL 만료(5분)로 끝난다. URL·권한 ID는 기록하지 않고 다른 URL의 회수를 계속한다.
+                log.warn("Could not revoke a photo read grant");
             }
         }
     }
