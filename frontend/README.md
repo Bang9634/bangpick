@@ -33,7 +33,7 @@ npm run build
 
 1. [Kakao Developers](https://developers.kakao.com)에서 앱을 만들고 카카오맵 API를 활성화합니다.
 2. 앱의 Web 플랫폼에 화면을 여는 주소를 등록합니다. 로컬은 `http://localhost:8088`과 `http://127.0.0.1:8088`입니다. 배포 주소도 추가합니다.
-3. Vite 개발 서버는 `frontend/.env.local`(Git 제외)에 `VITE_KAKAO_MAP_APP_KEY=<JavaScript 키>`를 적습니다. Compose는 루트 `.env`의 같은 변수를 빌드 인자로 넘기므로, 바꾸면 `docker compose up --build`로 다시 빌드합니다.
+3. Vite 개발 서버는 `frontend/.env.local`(Git 제외)에 `VITE_KAKAO_MAP_APP_KEY=<JavaScript 키>`를 적습니다. 이 디렉토리에서 `cp .env.example .env.local`(PowerShell은 `Copy-Item .env.example .env.local`)로 만든 뒤 값을 채웁니다. Compose는 루트 `.env`의 같은 변수를 빌드 인자로 넘기므로, 바꾸면 `docker compose up --build`로 다시 빌드합니다.
 
 이 키는 번들에 그대로 들어가 브라우저에 보이는 공개 값입니다. 다른 사이트에서 쓰지 못하게 막는 것은 콘솔의 도메인 등록입니다. 그래도 팀 공용 키를 저장소에 커밋하지는 않습니다.
 
