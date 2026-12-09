@@ -25,7 +25,9 @@ class MediaController {
     }
 
     record UploadRequest(String contentType, Long sizeBytes, UUID listingId) {}
-    record CompleteRequest(UUID leaseId, Boolean skipCollision) {}
+    record CompleteRequest(UUID leaseId, Boolean skipCollision) {
+        @Override public String toString() { return "CompleteRequest[skipCollision=" + skipCollision + "]"; }
+    }
     record LeaseRequest(UUID leaseId) {
         @Override public String toString() { return "LeaseRequest[redacted]"; }
     }

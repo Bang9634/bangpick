@@ -12,6 +12,7 @@ import java.util.UUID;
 
 /** 매물 기능이 쓰는 작업 조회와 결과 읽기 권한 발급. 작업 상태 변경은 제공하지 않는다. */
 public class ListingMedia {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ListingMedia.class);
     private static final Duration READ_GRANT_DURATION = Duration.ofMinutes(5);
     private static final Duration WRITE_GRANT_DURATION = Duration.ofMinutes(15);
 
@@ -68,8 +69,15 @@ public class ListingMedia {
                 .map(job -> readFiles(storage, job, Instant.now().plus(READ_GRANT_DURATION)));
     }
 
+    /** 권한을 모두 회수한다. 하나가 실패해도 나머지는 계속 회수하고, URL·권한 ID 없이 기록만 남긴다. */
     public void revoke(ResultFiles files) {
-        for (String id : files.grantIds()) storage.revoke(id);
+        for (String id : files.grantIds()) {
+            try {
+                storage.revoke(id);
+            } catch (RuntimeException failure) {
+                log.warn("Could not revoke a result read grant");
+            }
+        }
     }
 
     public void revoke(ResultLink link) {

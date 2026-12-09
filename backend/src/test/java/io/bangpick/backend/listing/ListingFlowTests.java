@@ -558,11 +558,12 @@ class ListingFlowTests {
         String workerJob = "/api/internal/media/jobs/" + job;
         String lease = jdbc.queryForObject("SELECT lease_id FROM media_jobs WHERE id = ?", String.class, job).trim();
         String first = worker(200, workerJob + "/result-upload", Map.of("leaseId", lease, "sizeBytes", 80)).path("url").asString();
-        worker(200, workerJob + "/collision-upload", Map.of("leaseId", lease, "sizeBytes", 30));
+        String firstCollisionKey = storage.permission(worker(200, workerJob + "/collision-upload",
+                Map.of("leaseId", lease, "sizeBytes", 30)).path("url").asString()).key();
         // 결과를 다시 받으면 키가 바뀌고 이전 충돌 파일 정보와 쓰기 권한이 사라진다.
         String second = worker(200, workerJob + "/result-upload", Map.of("leaseId", lease, "sizeBytes", 90)).path("url").asString();
         assertThat(jdbc.queryForObject("SELECT collision_key FROM media_jobs WHERE id = ?", String.class, job)).isNull();
-        assertThat(storage.hasGrant(storage.permission(second).key().replace("room.ply", "room.collision.glb"), "WRITE")).isFalse();
+        assertThat(storage.hasGrant(firstCollisionKey, "WRITE")).isFalse();
         assertThat(first).isNotEqualTo(second);
         worker(200, workerJob + "/collision-upload", Map.of("leaseId", lease, "sizeBytes", 30));
         storage.put(second, 90);
