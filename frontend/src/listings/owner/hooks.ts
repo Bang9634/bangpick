@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '@/lib/api/client'
 import type { JobStatus } from '@/media/api'
+import { objectTransfer } from '@/media/api'
 import {
+  completePhoto, deleteListing, deletePhoto, getPhotos, reorderPhotos, startPhoto,
   createListing, getListingJobs, getListingTours, getMyListing, getMyListings, publishListing, reviewTour,
   unpublishListing, updateListing, type EditableListing, type OwnerListing,
 } from './api'
@@ -11,6 +13,7 @@ export const ownerKeys = {
   listing: (listingId: string) => ['owner-listing', listingId] as const,
   jobs: (listingId: string) => ['owner-listing', listingId, 'jobs'] as const,
   tours: (listingId: string) => ['owner-listing', listingId, 'tours'] as const,
+  photos: (listingId: string) => ['owner-listing', listingId, 'photos'] as const,
 }
 
 const activeStatuses: ReadonlySet<JobStatus> = new Set(['QUEUED', 'PROCESSING'])
@@ -101,5 +104,74 @@ export function useReviewTour(listingId: string) {
     mutationFn: ({ tourId, decision }: { tourId: string; decision: 'approve' | 'reject' }) =>
       reviewTour(listingId, tourId, decision),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ownerKeys.tours(listingId) }),
+  })
+}
+
+export function useDeleteListing(listingId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => deleteListing(listingId),
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: ownerKeys.listing(listingId) })
+      void queryClient.invalidateQueries({ queryKey: ownerKeys.mine })
+    },
+  })
+}
+
+/** 사진 읽기 URL은 5분이면 만료되므로 4분이 지나면 다시 받는다. 권한 없음·스토리지 꺼짐 같은 오류면 멈춘다. */
+export function usePhotos(listingId: string) {
+  return useQuery({
+    queryKey: ownerKeys.photos(listingId),
+    queryFn: ({ signal }) => getPhotos(listingId, signal),
+    staleTime: 4 * 60_000,
+    refetchInterval: query => (permanent(query.state.error) || isUnavailable(query.state.error) ? false : 4 * 60_000),
+  })
+}
+
+const isUnavailable = (error: Error | null) => error instanceof ApiError && error.status === 503
+
+/** 사진이 바뀌면 등록자 목록과, 공개 중일 수 있는 방문자 상세 캐시를 다시 읽게 한다. */
+function usePhotoChanged(listingId: string) {
+  const queryClient = useQueryClient()
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: ownerKeys.photos(listingId) })
+    void queryClient.invalidateQueries({ queryKey: ['public-listing', listingId] })
+  }
+}
+
+/** 사진 한 장을 올린다: 시작 → OCI에 직접 PUT → 완료. 줄이기는 호출하는 쪽에서 끝낸 뒤 넘긴다. */
+export function useUploadPhoto(listingId: string) {
+  const changed = usePhotoChanged(listingId)
+  return useMutation({
+    mutationFn: async ({ blob, contentType, signal }: { blob: Blob; contentType: string; signal?: AbortSignal }) => {
+      const started = await startPhoto(listingId, contentType, blob.size, signal)
+      await objectTransfer(started.transfer, 'PUT', blob, signal)
+      return completePhoto(listingId, started.photoId, signal)
+    },
+    onSettled: changed,
+  })
+}
+
+export function useCompletePhoto(listingId: string) {
+  const changed = usePhotoChanged(listingId)
+  return useMutation({
+    mutationFn: (photoId: string) => completePhoto(listingId, photoId),
+    onSettled: changed,
+  })
+}
+
+export function useReorderPhotos(listingId: string) {
+  const changed = usePhotoChanged(listingId)
+  return useMutation({
+    mutationFn: (photoIds: string[]) => reorderPhotos(listingId, photoIds),
+    onSettled: changed,
+  })
+}
+
+export function useDeletePhoto(listingId: string) {
+  const changed = usePhotoChanged(listingId)
+  return useMutation({
+    mutationFn: (photoId: string) => deletePhoto(listingId, photoId),
+    onSettled: changed,
   })
 }
