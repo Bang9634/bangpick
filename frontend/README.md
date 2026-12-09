@@ -9,7 +9,7 @@ npm run lint
 npm run build
 ```
 
-이 디렉토리에서 실행합니다. 권장 Node.js는 루트 `.node-version`을 따릅니다. 개발 주소는 `http://localhost:8088`이며 `/api` 요청은 로컬 백엔드 8080 포트로 프록시합니다. Compose 프론트도 기본 포트로 8088을 사용하므로, Vite로 전환할 때는 저장소 루트에서 `docker compose stop frontend`를 먼저 실행합니다. 개발 서버에 별도 프론트 환경변수는 필요하지 않습니다. 브라우저에 노출되는 `VITE_` 변수에는 비밀정보를 넣지 않습니다.
+이 디렉토리에서 실행합니다. 권장 Node.js는 루트 `.node-version`을 따릅니다. 개발 주소는 `http://localhost:8088`이며 `/api` 요청은 로컬 백엔드 8080 포트로 프록시합니다. Compose 프론트도 기본 포트로 8088을 사용하므로, Vite로 전환할 때는 저장소 루트에서 `docker compose stop frontend`를 먼저 실행합니다. 브라우저에 노출되는 `VITE_` 변수에는 비밀정보를 넣지 않습니다.
 
 ## 구조
 
@@ -25,6 +25,18 @@ npm run build
 
 서버 상태는 TanStack Query로 관리합니다. 스타일은 Tailwind CSS v4와 shadcn/ui(`base-nova`, Base UI 기반) 기본 테마이며 `src/index.css`의 CSS 변수가 디자인 토큰입니다. 경로 별칭 `@/`는 `src/`를 가리킵니다.
 
+## 방문자 지도
+
+`/map`은 카카오맵에 공개 매물을 표시하고, 마커를 누르면 매물 정보를, "3D로 방 둘러보기"를 누르면 전체 화면 3D 투어를 엽니다. 같은 근사 위치에 겹친 매물은 클러스터를 눌러 목록으로 고릅니다. 지도 SDK 선택 이유는 [결정 0010](../docs/decisions/0010-kakao-map-and-listing-photos.md)에 있습니다.
+
+카카오맵 JavaScript 키는 환경변수 `VITE_KAKAO_MAP_APP_KEY`로 받습니다.
+
+1. [Kakao Developers](https://developers.kakao.com)에서 앱을 만들고 카카오맵 API를 활성화합니다.
+2. 앱의 Web 플랫폼에 화면을 여는 주소를 등록합니다. 로컬은 `http://localhost:8088`과 `http://127.0.0.1:8088`입니다. 배포 주소도 추가합니다.
+3. Vite 개발 서버는 `frontend/.env.local`(Git 제외)에 `VITE_KAKAO_MAP_APP_KEY=<JavaScript 키>`를 적습니다. Compose는 루트 `.env`의 같은 변수를 빌드 인자로 넘기므로, 바꾸면 `docker compose up --build`로 다시 빌드합니다.
+
+이 키는 번들에 그대로 들어가 브라우저에 보이는 공개 값입니다. 다른 사이트에서 쓰지 못하게 막는 것은 콘솔의 도메인 등록입니다. 그래도 팀 공용 키를 저장소에 커밋하지는 않습니다. 키가 없거나 잘못되면 지도 대신 안내 문구가 표시되고, 키가 없을 때는 대한민국 전체 범위의 매물 목록으로 상세·투어 흐름을 확인할 수 있습니다.
+
 ## API mock (MSW)
 
 백엔드 없이 화면을 개발할 때 [계약](../contracts/README.md)대로 응답을 흉내 냅니다.
@@ -37,6 +49,7 @@ Windows PowerShell에서는 `$env:VITE_API_MOCK=1; npm run dev`를 씁니다. �
 
 - **로그인.** 로그인 링크는 `/?mockLogin=USER`로 이동해 가짜 회원 세션을 만듭니다. 관리자는 주소에 `?mockLogin=ADMIN`을 붙여 엽니다. 상태는 탭의 `sessionStorage`에 남고 로그아웃하면 지워집니다.
 - **영상 전송.** 저장 확인 후 3초 동안 `QUEUED`, 8초까지 `PROCESSING`, 그 뒤 `RESULT_READY`가 됩니다. 스토리지 URL은 가짜 주소이고, 미리보기는 코드에서 만든 정육면체 PLY를 돌려줍니다. 작업 목록은 메모리에만 있어 새로고침하면 사라집니다.
+- **방문자 매물.** 서울·부산의 공개 매물 6개를 돌려줍니다. 그중 두 개는 같은 근사 위치라 지도에서 하나의 클러스터로 겹칩니다. 둘러보기는 정육면체 PLY를 엽니다.
 - **새 API.** 계약을 먼저 `contracts/README.md`에 적고 `src/mocks/handlers/`에 handler를 추가한 뒤 `src/mocks/browser.ts`에 등록합니다.
 
 ## 개발용 인증 테스트
