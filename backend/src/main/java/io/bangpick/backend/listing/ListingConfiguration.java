@@ -7,6 +7,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 매물은 회원이 소유하므로 Google 로그인을 켠 환경에서만 제공한다. 개발 토큰 모드의 작업 소유자는
@@ -23,6 +25,12 @@ class ListingConfiguration {
     @Bean
     Listings listings(ListingRepository repository, ObjectProvider<ListingMedia> media) {
         return new Listings(repository, media);
+    }
+
+    @Bean
+    ListingPhotos listingPhotos(Listings listings, JdbcTemplate jdbc, ObjectProvider<ListingMedia> media,
+                                PlatformTransactionManager transactions) {
+        return new ListingPhotos(listings, new ListingPhotoRepository(jdbc), media, new TransactionTemplate(transactions));
     }
 
     @Bean

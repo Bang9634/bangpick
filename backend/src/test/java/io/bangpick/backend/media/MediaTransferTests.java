@@ -69,6 +69,9 @@ class MediaTransferTests {
             return size;
         }
 
+        // 이 테스트는 객체 삭제를 쓰지 않는다.
+        @Override public void delete(String key) {}
+
         @Override public void revoke(String grantId) {
             if (grantId != null) grants.remove(grantId);
         }
