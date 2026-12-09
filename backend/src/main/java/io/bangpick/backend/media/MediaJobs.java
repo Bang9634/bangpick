@@ -5,9 +5,9 @@ import static io.bangpick.backend.media.MediaStorage.Access.WRITE;
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.CONFLICT;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
+import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 
 import io.bangpick.backend.media.MediaJob.Status;
-import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -81,11 +81,8 @@ class MediaJobs {
             "PLY_SIZE_MISMATCH"
     );
 
-    record Transfer(URI url, String method, Instant expiresAt, long sizeBytes) {
-        @Override public String toString() { return "Transfer[method=" + method + ", sizeBytes=" + sizeBytes + "]"; }
-    }
-    record Upload(UUID jobId, Transfer transfer) {}
-    record Claim(UUID leaseId, Instant leaseExpiresAt, String extension, Transfer transfer) {
+    record Upload(UUID jobId, MediaTransfer transfer) {}
+    record Claim(UUID leaseId, Instant leaseExpiresAt, String extension, MediaTransfer transfer) {
         @Override public String toString() { return "Claim[leaseExpiresAt=" + leaseExpiresAt + "]"; }
     }
     record NextClaim(UUID jobId, UUID leaseId, Instant leaseExpiresAt) {
@@ -98,24 +95,32 @@ class MediaJobs {
 
     private final MediaJobRepository repository;
     private final MediaStorage storage;
+    private final ListingLink listings;
 
-    MediaJobs(MediaJobRepository repository, MediaStorage storage) {
+    /** listings는 매물 기능이 꺼진 환경(로그인 비활성 등)에서 null이다. */
+    MediaJobs(MediaJobRepository repository, MediaStorage storage, ListingLink listings) {
         this.repository = repository;
         this.storage = storage;
+        this.listings = listings;
     }
 
     @Transactional
-    public Upload start(String owner, String type, Long bytes) {
+    public Upload start(String owner, String type, Long bytes, UUID listingId) {
         if (type == null || !VIDEO_EXTENSIONS.containsKey(type)) {
             throw new ResponseStatusException(BAD_REQUEST, "Choose an MP4, MOV or WebM video");
         }
         checkSize(bytes, MAX_VIDEO);
+        if (listingId != null) {
+            // 개발 토큰 모드의 소유자는 회원이 아니므로 매물을 가질 수 없다.
+            if (listings == null) throw new ResponseStatusException(BAD_REQUEST, "Listings are not available");
+            listings.requireUploadTarget(listingId, owner);
+        }
         UUID id = UUID.randomUUID();
         Instant expires = Instant.now().plus(WRITE_GRANT_DURATION);
         String key = inputKey(id, type);
         var grant = storage.grant(key, WRITE, expires);
-        repository.insertUpload(id, owner, type, bytes, grant.id(), expires);
-        return new Upload(id, new Transfer(grant.url(), "PUT", expires, bytes));
+        repository.insertUpload(id, owner, type, bytes, grant.id(), expires, listingId);
+        return new Upload(id, new MediaTransfer(grant.url(), "PUT", expires, bytes));
     }
 
     @Transactional
@@ -131,7 +136,10 @@ class MediaJobs {
     }
 
     public JobDetail status(String owner, UUID id) {
-        MediaJob job = owned(load(id), owner);
+        return detail(owned(load(id), owner));
+    }
+
+    static JobDetail detail(MediaJob job) {
         // last_error_code는 새 점유 후에도 남으므로, 재시도 대기 중이거나 최종 실패일 때만 노출한다.
         boolean waitingForRetry = job.status() == Status.QUEUED && job.attemptCount() > 0;
         boolean failureApplies = waitingForRetry || job.status() == Status.FAILED;
@@ -139,7 +147,7 @@ class MediaJobs {
                 job.attemptCount(), waitingForRetry ? job.availableAt() : null);
     }
 
-    public Transfer preview(String owner, UUID id) {
+    public MediaTransfer preview(String owner, UUID id) {
         MediaJob job = owned(load(id), owner);
         if (job.status() != Status.RESULT_READY) throw conflict("The PLY result is not ready");
         // RESULT_READY는 저장 확인 상태다. 이 링크는 소유자 전용 미리보기에 쓴다.
@@ -293,7 +301,7 @@ class MediaJobs {
     }
 
     @Transactional
-    public Transfer startResult(UUID id, UUID lease, Long bytes) {
+    public MediaTransfer startResult(UUID id, UUID lease, Long bytes) {
         checkSize(bytes, MAX_PLY);
         MediaJob job = loadForUpdate(id);
         requireLease(job, lease);
@@ -305,7 +313,7 @@ class MediaJobs {
         String key = "outputs/" + id + "/" + UUID.randomUUID() + "/room.ply";
         var grant = storage.grant(key, WRITE, expires);
         repository.recordResultUpload(id, grant.id(), key, bytes);
-        return new Transfer(grant.url(), "PUT", expires, bytes);
+        return new MediaTransfer(grant.url(), "PUT", expires, bytes);
     }
 
     @Transactional
@@ -316,9 +324,15 @@ class MediaJobs {
         if (job.status() == Status.RESULT_READY) return view(job);
         requireActiveLease(job);
         if (job.resultGrantId() == null) throw conflict("Request a result upload grant first");
+        // 매물 기능 없이 완료하면 투어 버전이 영영 생기지 않으므로, 설정이 돌아올 때까지 완료를 받지 않는다.
+        if (job.listingId() != null && listings == null) {
+            throw new ResponseStatusException(SERVICE_UNAVAILABLE, "Listings are not available");
+        }
         storage.revoke(job.resultGrantId());
         verifySize(job.resultKey(), job.resultBytes());
         repository.markResultReady(id);
+        // 같은 트랜잭션에서 투어 버전을 만든다. 완료 재보고는 위에서 먼저 반환되므로 한 번만 실행된다.
+        if (job.listingId() != null) listings.resultReady(job.listingId(), id);
         return new JobView(id, Status.RESULT_READY);
     }
 
@@ -331,8 +345,8 @@ class MediaJobs {
         return "inputs/" + id + "/source" + VIDEO_EXTENSIONS.get(videoType);
     }
 
-    private Transfer grant(String key, MediaStorage.Access access, Instant expires, long bytes) {
-        return new Transfer(storage.grant(key, access, expires).url(), access == READ ? "GET" : "PUT", expires, bytes);
+    private MediaTransfer grant(String key, MediaStorage.Access access, Instant expires, long bytes) {
+        return new MediaTransfer(storage.grant(key, access, expires).url(), access == READ ? "GET" : "PUT", expires, bytes);
     }
 
     private void verifySize(String key, long expected) {

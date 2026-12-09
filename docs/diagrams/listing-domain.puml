@@ -1,5 +1,5 @@
 @startuml listing-domain
-' 결정 0009의 목표 테이블 관계(클래스 다이어그램으로 표현한 ER). 아직 구현되지 않았다.
+' 결정 0009의 테이블 관계(클래스 다이어그램으로 표현한 ER). V7 마이그레이션과 같다.
 ' 파란색은 새로 추가할 테이블, 회색은 기존 테이블이다. 컬럼은 관계와 상태에 필요한 것만 적는다.
 
 skinparam defaultFontSize 13
@@ -23,7 +23,7 @@ hide empty members
 
 title
   <size:23>bangpick | 매물과 투어 버전</size>
-  <size:14><color:#475569>목표 설계 · 결정 0009 · 2026-12-09</color></size>
+  <size:14><color:#475569>결정 0009 · V7 · 2026-12-09</color></size>
 end title
 
 class "members" as members {
