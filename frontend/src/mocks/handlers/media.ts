@@ -6,7 +6,7 @@ import { hasValidCsrf } from './auth'
 
 // contracts/README.md의 "영상·PLY 전송" 중 브라우저 API를 따른다.
 // Worker 처리는 저장 확인 뒤 경과 시간으로 흉내 낸다.
-const storageOrigin = 'https://mock-storage.bangpick.invalid'
+export const storageOrigin = 'https://mock-storage.bangpick.invalid'
 const queuedMs = 3_000
 const processingMs = 8_000
 const maxSourceBytes = 512 * 1024 * 1024

@@ -5,7 +5,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { objectTransfer, type Transfer } from './api'
 import './ResultViewer.css'
 
-export default function ResultViewer({ transfer }: { transfer: Transfer }) {
+/** fill이면 부모 높이를 모두 채운다(전체 화면 투어). 아니면 미리보기 높이를 쓴다. */
+export default function ResultViewer({ transfer, fill = false, ariaLabel = 'PLY 결과 미리보기' }:
+  { transfer: Transfer; fill?: boolean; ariaLabel?: string }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState('PLY를 내려받고 있습니다…')
 
@@ -111,8 +113,8 @@ export default function ResultViewer({ transfer }: { transfer: Transfer }) {
   }, [transfer])
 
   return (
-    <div className="model-preview">
-      <div ref={hostRef} className="model-canvas" aria-label="PLY 결과 미리보기" />
+    <div className={fill ? 'model-preview model-preview--fill' : 'model-preview'}>
+      <div ref={hostRef} className="model-canvas" aria-label={ariaLabel} />
       {status && <p role="status">{status}</p>}
     </div>
   )

@@ -22,6 +22,8 @@ export function createRouter() {
       HydrateFallback: () => null,
       children: [
         { index: true, Component: HomePage },
+        // 지도 SDK와 매물 화면은 지도에 들어올 때만 내려받는다.
+        { path: 'map', lazy: { Component: async () => (await import('@/pages/MapPage')).MapPage } },
         ...devRoutes,
         { path: '*', Component: NotFoundPage },
       ],
