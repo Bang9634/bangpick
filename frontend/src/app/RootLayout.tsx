@@ -14,6 +14,7 @@ const navLink = ({ isActive }: { isActive: boolean }) => cn(
  */
 export function RootLayout() {
   const session = useAccount()
+  const member = session.account?.member
 
   return (
     <div className="flex min-h-svh flex-col">
@@ -21,6 +22,8 @@ export function RootLayout() {
         <nav aria-label="주요 메뉴" className="mx-auto flex h-nav max-w-[1440px] items-center gap-6 px-4 sm:px-6">
           <Link to="/" className="rounded-xs text-caption font-semibold tracking-tight">bangpick</Link>
           <NavLink to="/map" className={navLink}>지도</NavLink>
+          {member && <NavLink to="/my/listings" className={navLink}>내 매물</NavLink>}
+          {member?.role === 'ADMIN' && <NavLink to="/admin/listings" className={navLink}>관리</NavLink>}
           <div className="ml-auto flex items-center">
             <AccountControls session={session} tone="nav" />
           </div>

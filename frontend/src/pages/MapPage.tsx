@@ -75,7 +75,8 @@ export function MapPage() {
           <aside aria-label="매물 정보"
             className="max-h-[55svh] overflow-y-auto rounded-t-lg border-t bg-background px-5 py-4 md:max-h-none md:w-[400px] md:rounded-none md:border-t-0 md:border-l md:px-6 md:py-5">
             {selectedId ? (
-              <ListingDetail key={selectedId} listingId={selectedId} onBack={() => select(null)} />
+              <ListingDetail key={selectedId} listingId={selectedId} onBack={() => select(null)}
+                shareHref={`/listings/${encodeURIComponent(selectedId)}`} />
             ) : (
               <>
                 <div className="mb-1 flex items-center justify-between">
