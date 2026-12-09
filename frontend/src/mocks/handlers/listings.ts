@@ -8,23 +8,26 @@ import { publishedOwnerListings } from './ownerListings'
 // 근사 좌표는 0.01° 칸 중심이다. 두 매물은 같은 칸에 있어 지도에서 한 점에 겹친다.
 // ID를 고정해 두어 /map?listing=<id> 주소를 새로고침해도 같은 매물이 열린다.
 const listings: PublicListingDetail[] = [
-  sample('3f6c2a10-0001-4c4e-9a11-000000000001', '시청역 도보 5분 원룸', '서울 중구 태평로1가', 37.565, 126.975, 10_000_000, 600_000, 23.5, 'ONE_ROOM',
+  sample('3f6c2a10-0001-4c4e-9a11-000000000001', '시청역 도보 5분 원룸', '서울 중구 태평로1가', 37.565, 126.975, 10_000_000, 600_000, 23.5, null, 'OPEN_ONE_ROOM',
     '남향이라 낮에 밝습니다. 엘리베이터 있음.'),
-  sample('3f6c2a10-0002-4c4e-9a11-000000000002', '을지로 복층 원룸', '서울 중구 을지로2가', 37.565, 126.975, 5_000_000, 700_000, 19.8, 'ONE_ROOM', null),
-  sample('3f6c2a10-0003-4c4e-9a11-000000000003', '광화문 오피스텔', '서울 종로구 세종로', 37.575, 126.975, 30_000_000, 950_000, 33.1, 'OFFICETEL',
+  sample('3f6c2a10-0002-4c4e-9a11-000000000002', '을지로 복층 원룸', '서울 중구 을지로2가', 37.565, 126.975, 5_000_000, 700_000, 19.8, null, 'OPEN_ONE_ROOM', null),
+  sample('3f6c2a10-0003-4c4e-9a11-000000000003', '광화문 오피스텔', '서울 종로구 세종로', 37.575, 126.975, 30_000_000, 950_000, 33.1, 'OFFICETEL', 'SEPARATED_ONE_ROOM',
     '관리비 별도. 주차 1대 가능.'),
-  sample('3f6c2a10-0004-4c4e-9a11-000000000004', '신촌 투룸', '서울 서대문구 창천동', 37.555, 126.935, 20_000_000, 800_000, 41.3, 'TWO_ROOM', null),
-  sample('3f6c2a10-0005-4c4e-9a11-000000000005', '건대입구 원룸', '서울 광진구 화양동', 37.545, 127.075, 3_000_000, 550_000, 18.2, 'ONE_ROOM', null),
-  sample('3f6c2a10-0006-4c4e-9a11-000000000006', '서면 오피스텔', '부산 부산진구 부전동', 35.155, 129.055, 100_000_000, 0, 29.7, 'OFFICETEL',
+  sample('3f6c2a10-0004-4c4e-9a11-000000000004', '신촌 투룸', '서울 서대문구 창천동', 37.555, 126.935, 20_000_000, 800_000, 41.3, 'VILLA', 'TWO_ROOM', null),
+  sample('3f6c2a10-0005-4c4e-9a11-000000000005', '건대입구 원룸', '서울 광진구 화양동', 37.545, 127.075, 3_000_000, 550_000, 18.2, null, 'OPEN_ONE_ROOM', null),
+  sample('3f6c2a10-0006-4c4e-9a11-000000000006', '서면 오피스텔', '부산 부산진구 부전동', 35.155, 129.055, 100_000_000, 0, 29.7, 'OFFICETEL', 'SEPARATED_ONE_ROOM',
     '전세 매물입니다.'),
 ]
 let samplePly: Uint8Array | null = null
 
 function sample(listingId: string, title: string, regionName: string, lat: number, lng: number, deposit: number, rent: number,
-  area: number, roomType: PublicListing['roomType'], description: string | null): PublicListingDetail {
+  area: number, propertyType: PublicListing['propertyType'], roomStructure: PublicListing['roomStructure'],
+  description: string | null): PublicListingDetail {
   return {
-    listingId, title, regionName, approxLatitude: lat, approxLongitude: lng,
-    depositWon: deposit, monthlyRentWon: rent, areaM2: area, roomType, description,
+    listingId, title, regionName, approxLatitude: lat, approxLongitude: lng, propertyType, roomStructure,
+    // 예시 매물은 월세가 0이면 전세로 둔다.
+    transactionType: rent === 0 ? 'JEONSE' : 'MONTHLY', salePriceWon: null,
+    depositWon: deposit, monthlyRentWon: rent === 0 ? null : rent, areaM2: area, description,
   }
 }
 
