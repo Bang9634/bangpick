@@ -32,7 +32,7 @@ class ListingDetailsMigrationTests {
         assertThat(row(jdbc, oneRoom)).containsEntry("ROOM_COUNT", 1).containsEntry("TRANSACTION_TYPE", "MONTHLY")
                 .containsEntry("ROOM_STRUCTURE", null).containsEntry("PROPERTY_TYPE", null);
         assertThat(row(jdbc, twoRoom)).containsEntry("ROOM_COUNT", 2).containsEntry("ROOM_STRUCTURE", "TWO_ROOM")
-                .containsEntry("TRANSACTION_TYPE", "JEONSE");
+                .containsEntry("TRANSACTION_TYPE", "JEONSE").containsEntry("MONTHLY_RENT_WON", null);
         assertThat(row(jdbc, officetel)).containsEntry("PROPERTY_TYPE", "OFFICETEL")
                 .containsEntry("TRANSACTION_TYPE", null).containsEntry("ROOM_COUNT", null);
         assertThat(row(jdbc, other)).containsEntry("PROPERTY_TYPE", null).containsEntry("ROOM_STRUCTURE", null)
@@ -51,7 +51,7 @@ class ListingDetailsMigrationTests {
     }
 
     private static Map<String, Object> row(JdbcTemplate jdbc, String id) {
-        return jdbc.queryForMap("SELECT property_type, room_structure, room_count, transaction_type FROM listings"
+        return jdbc.queryForMap("SELECT property_type, room_structure, room_count, transaction_type, monthly_rent_won FROM listings"
                 + " WHERE id = ?", id);
     }
 }

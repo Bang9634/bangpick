@@ -299,7 +299,10 @@ class ListingFlowTests {
         assertThat(visitor.path("floor").asInt()).isEqualTo(-1);
         assertThat(visitor.path("transactionType").asString()).isEqualTo("MONTHLY");
         assertThat(visitor.path("maintenanceIncluded")).extracting(JsonNode::asString).containsExactly("INTERNET", "WATER");
-        for (String hidden : java.util.List.of("address", "addressDetail", "buildingName", "latitude", "longitude")) {
+        assertThat(visitor.path("approvalYear").asInt()).isEqualTo(2015);
+        assertThat(visitor.path("roomCount").asInt()).isEqualTo(1);
+        for (String hidden : java.util.List.of("address", "addressDetail", "buildingName", "latitude", "longitude",
+                "approvalDate", "summary")) {
             assertThat(visitor.has(hidden)).as(hidden).isFalse();
         }
         JsonNode area = call(200, get("/api/public/listings?bbox=126.9,37.4,127.1,37.6"), null);
@@ -350,9 +353,16 @@ class ListingFlowTests {
         String path = "/api/listings/" + listing;
         // 매매로 바꾸려면 매매가가 있어야 공개 상태를 유지할 수 있다.
         call(409, patch(path).with(csrf()), owner, Map.of("transactionType", "SALE"));
+        call(409, patch(path).with(csrf()), owner, Map.of("transactionType", "SALE", "salePriceWon", 0));
         JsonNode sale = call(200, patch(path).with(csrf()), owner, Map.of("transactionType", "SALE",
                 "salePriceWon", 350_000_000L));
         assertThat(sale.path("status").asString()).isEqualTo("PUBLISHED");
+        // 등록자에게는 저장된 보증금·월세가 남지만 방문자에게는 매매가만 보인다.
+        assertThat(sale.path("monthlyRentWon").asLong()).isEqualTo(600_000L);
+        JsonNode visitorSale = call(200, get("/api/public/listings/" + listing), null);
+        assertThat(visitorSale.path("salePriceWon").asLong()).isEqualTo(350_000_000L);
+        assertThat(visitorSale.path("depositWon").isNull()).isTrue();
+        assertThat(visitorSale.path("monthlyRentWon").isNull()).isTrue();
         Map<String, Object> clearType = new java.util.HashMap<>();
         clearType.put("transactionType", null);
         call(409, patch(path).with(csrf()), owner, clearType);

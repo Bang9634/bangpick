@@ -29,7 +29,8 @@ UPDATE listings SET room_count = 1 WHERE room_type = 'ONE_ROOM';
 UPDATE listings SET room_structure = 'TWO_ROOM', room_count = 2 WHERE room_type = 'TWO_ROOM';
 UPDATE listings SET property_type = 'OFFICETEL' WHERE room_type = 'OFFICETEL';
 -- 이전에는 월세 0을 전세로 읽었다. 공개 매물은 보증금·월세가 있으므로 이전 후에도 공개 조건을 만족한다.
-UPDATE listings SET transaction_type = 'JEONSE' WHERE monthly_rent_won = 0;
+-- 전세에는 월세가 없으므로 0을 NULL로 바꾼다(0은 실제 값이라는 규칙과 맞춘다).
+UPDATE listings SET transaction_type = 'JEONSE', monthly_rent_won = NULL WHERE monthly_rent_won = 0;
 UPDATE listings SET transaction_type = 'MONTHLY' WHERE monthly_rent_won > 0;
 
 ALTER TABLE listings DROP CONSTRAINT ck_listings_room_type;

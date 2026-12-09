@@ -24,6 +24,7 @@ export type PublicListing = {
   approxLongitude: number
   propertyType: PropertyType | null
   roomStructure: RoomStructure | null
+  roomCount: number | null
   areaM2: number | null
 } & PriceFields
 export type PublicListingDetail = PublicListing & { description: string | null }

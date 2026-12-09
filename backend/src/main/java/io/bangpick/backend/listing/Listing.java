@@ -45,15 +45,25 @@ record Listing(UUID id, UUID ownerId, Status status, String title, String descri
         static final Details EMPTY = new Details(null, null, null, null, null, null, null, List.of(), null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, List.of());
 
-        /** 거래 유형별 가격이 있는지. 매매는 매매가, 전세는 보증금, 월세·단기임대는 보증금과 월세. */
+        /** 거래 유형별 가격이 있는지. 매매는 매매가, 전세는 보증금, 월세·단기임대는 보증금과 월세(0 초과). */
         boolean hasPrice() {
             if (transactionType == null) return false;
             return switch (transactionType) {
-                case SALE -> salePriceWon != null;
-                case JEONSE -> depositWon != null;
-                case MONTHLY, SHORT_TERM -> depositWon != null && monthlyRentWon != null;
+                case SALE -> positive(salePriceWon);
+                case JEONSE -> positive(depositWon);
+                case MONTHLY, SHORT_TERM -> depositWon != null && positive(monthlyRentWon);
             };
         }
+
+        /** 방문자에게는 거래 유형에 맞는 가격만 보인다. 나머지 저장값은 등록자 응답에만 남는다. */
+        Long publicSalePrice() { return transactionType == TransactionType.SALE ? salePriceWon : null; }
+        Long publicDeposit() { return transactionType != null && transactionType != TransactionType.SALE ? depositWon : null; }
+        Long publicMonthlyRent() {
+            return transactionType == TransactionType.MONTHLY || transactionType == TransactionType.SHORT_TERM
+                    ? monthlyRentWon : null;
+        }
+
+        private static boolean positive(Long won) { return won != null && won > 0; }
     }
 
     /** 공개에 필요한 매물 정보가 모두 있는지. 투어 버전 조건은 따로 확인한다. */

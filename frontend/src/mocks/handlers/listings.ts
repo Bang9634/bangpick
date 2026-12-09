@@ -25,6 +25,7 @@ function sample(listingId: string, title: string, regionName: string, lat: numbe
   description: string | null): PublicListingDetail {
   return {
     listingId, title, regionName, approxLatitude: lat, approxLongitude: lng, propertyType, roomStructure,
+    roomCount: roomStructure === 'TWO_ROOM' ? 2 : 1,
     // 예시 매물은 월세가 0이면 전세로 둔다.
     transactionType: rent === 0 ? 'JEONSE' : 'MONTHLY', salePriceWon: null,
     depositWon: deposit, monthlyRentWon: rent === 0 ? null : rent, areaM2: area, description,

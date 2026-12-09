@@ -98,9 +98,10 @@ function validField(field: string, value: unknown): boolean {
 
 /** 백엔드 Listing.hasPublicationFields와 같다. 거래 유형별 가격이 필요하다. */
 function hasPublicationFields(l: OwnerListing) {
-  const price = l.transactionType === 'SALE' ? l.salePriceWon !== null
-    : l.transactionType === 'JEONSE' ? l.depositWon !== null
-    : l.transactionType ? l.depositWon !== null && l.monthlyRentWon !== null : false
+  const positive = (won: number | null) => won !== null && won > 0
+  const price = l.transactionType === 'SALE' ? positive(l.salePriceWon)
+    : l.transactionType === 'JEONSE' ? positive(l.depositWon)
+    : l.transactionType ? l.depositWon !== null && positive(l.monthlyRentWon) : false
   return Boolean(l.title.trim() && l.address && l.regionName && l.latitude !== null && l.longitude !== null && price)
 }
 
@@ -112,7 +113,12 @@ export function publishedOwnerListings(): PublicListingDetail[] {
     listingId: l.listingId, title: l.title, regionName: l.regionName,
     approxLatitude: cell(l.latitude!), approxLongitude: cell(l.longitude!),
     propertyType: l.propertyType, transactionType: l.transactionType, roomStructure: l.roomStructure,
-    salePriceWon: l.salePriceWon, depositWon: l.depositWon, monthlyRentWon: l.monthlyRentWon, areaM2: l.areaM2,
+    roomCount: l.roomCount,
+    // 백엔드처럼 거래 유형에 맞는 가격만 방문자에게 보인다.
+    salePriceWon: l.transactionType === 'SALE' ? l.salePriceWon : null,
+    depositWon: l.transactionType && l.transactionType !== 'SALE' ? l.depositWon : null,
+    monthlyRentWon: l.transactionType === 'MONTHLY' || l.transactionType === 'SHORT_TERM' ? l.monthlyRentWon : null,
+    areaM2: l.areaM2,
     description: l.description,
   }))
 }

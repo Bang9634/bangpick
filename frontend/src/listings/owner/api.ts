@@ -159,11 +159,11 @@ export function missingPublicationFields(listing: OwnerListing): string[] {
   if (listing.latitude === null || listing.longitude === null) missing.push('지도 위치')
   switch (listing.transactionType) {
     case null: missing.push('거래 유형'); break
-    case 'SALE': if (listing.salePriceWon === null) missing.push('매매가'); break
-    case 'JEONSE': if (listing.depositWon === null) missing.push('보증금'); break
+    case 'SALE': if (!listing.salePriceWon) missing.push('매매가(0보다 큼)'); break
+    case 'JEONSE': if (!listing.depositWon) missing.push('보증금(0보다 큼)'); break
     default:
       if (listing.depositWon === null) missing.push('보증금')
-      if (listing.monthlyRentWon === null) missing.push('월세')
+      if (!listing.monthlyRentWon) missing.push('월세(0보다 큼)')
   }
   return missing
 }
