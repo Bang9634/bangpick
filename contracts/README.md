@@ -29,7 +29,7 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 | 브라우저 | `POST /api/media/jobs` | `{contentType, sizeBytes}` | `{jobId, transfer}` |
 | 브라우저 | `POST /api/media/jobs/{jobId}/input-complete` | 본문 없음 | `{jobId, status}` |
 | 브라우저 | `GET /api/media/jobs/{jobId}` | 본문 없음 | `{jobId, status, errorCode, attemptCount, retryAvailableAt}` |
-| 브라우저 | `POST /api/media/jobs/{jobId}/preview` | 본문 없음 | `transfer` |
+| 브라우저 | `POST /api/media/jobs/{jobId}/preview` | 본문 없음 | `{url, method, expiresAt, sizeBytes, collision}` |
 | Worker | `POST /api/internal/media/jobs/claim-next` | 본문 없음 | `{jobId, leaseId, leaseExpiresAt}` 또는 대기 작업이 없으면 `204 No Content` |
 | Worker | `POST /api/internal/media/jobs/{jobId}/claim` | `{leaseId: null}` 또는 기존 `leaseId` | `{leaseId, leaseExpiresAt, extension, transfer}` |
 | Worker | `POST /api/internal/media/jobs/{jobId}/input-failed` | `{leaseId, retryable}` | `{jobId, status}` (`QUEUED` 또는 `FAILED`) |
@@ -37,13 +37,14 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 | 운영자 | `POST /api/internal/media/jobs/{jobId}/recover-expired` | `{leaseId, previousExecutionStopped: true, retryable}` | `{jobId, status}` (`QUEUED` 또는 `FAILED`) |
 | Worker | `POST /api/internal/media/jobs/{jobId}/heartbeat` | `{leaseId}` | `{leaseExpiresAt}` |
 | Worker | `POST /api/internal/media/jobs/{jobId}/result-upload` | `{leaseId, sizeBytes}` | `transfer` |
-| Worker | `POST /api/internal/media/jobs/{jobId}/result-complete` | `{leaseId}` | `{jobId, status}` |
+| Worker | `POST /api/internal/media/jobs/{jobId}/collision-upload` | `{leaseId, sizeBytes}` | `transfer` |
+| Worker | `POST /api/internal/media/jobs/{jobId}/result-complete` | `{leaseId, skipCollision?}` | `{jobId, status}` |
 
 작업 조회의 `attemptCount`는 지금까지 점유된 횟수입니다. `errorCode`는 재시도를 기다리는 `QUEUED`(`attemptCount > 0`) 또는 `FAILED`일 때만 마지막 실패 코드(`INPUT_DOWNLOAD_FAILED`, `PROCESSING_FAILED`, `INSUFFICIENT_REGISTERED_IMAGES`, `LEASE_EXPIRED`)를 담고, 그 밖의 상태에서는 `null`입니다. 새 점유가 시작되면 이전 시도의 코드는 응답에 나타나지 않습니다. `retryAvailableAt`은 재시도를 기다리는 `QUEUED`일 때 다시 선택될 수 있는 ISO 8601 시각이며 그 밖에는 `null`입니다. 이미 지난 시각일 수 있습니다. 코드는 표시 문구가 아니므로 사용자 안내 문구는 브라우저에서 정합니다. 다른 응답의 `{jobId, status}` 형식은 바뀌지 않습니다.
 
 `transfer`는 `{url, method, expiresAt, sizeBytes}`입니다. `url` 전체를 변경 없이 사용합니다. `PUT`은 multipart 폼이 아닌 **파일 바이트 자체**를 보냅니다. 만료는 ISO 8601 시각입니다. 전송 URL·토큰을 기록하거나 공유하지 않습니다. 응답에는 `Cache-Control: no-store`가 붙습니다.
 
-원본은 MP4, MOV, WebM·최대 512 MiB, 결과는 PLY·최대 256 MiB입니다. 백엔드는 URL 발급 시 요청 크기를 검증하고, 완료 보고 시 저장 객체의 크기와 비교합니다. PAR 자체는 파일 크기를 강제하지 않습니다. 백엔드의 확인 범위는 객체 메타데이터이며, 영상 디코딩이나 파일 내용 검사는 포함하지 않습니다.
+원본은 MP4, MOV, WebM·최대 512 MiB, 결과는 PLY·최대 256 MiB, 충돌 파일은 GLB·최대 64 MiB입니다. 백엔드는 URL 발급 시 요청 크기를 검증하고, 완료 보고 시 저장 객체의 크기와 비교합니다. PAR 자체는 파일 크기를 강제하지 않습니다. 백엔드의 확인 범위는 객체 메타데이터이며, 영상 디코딩이나 파일 내용 검사는 포함하지 않습니다.
 
 - 상태: `UPLOADING → QUEUED → PROCESSING → RESULT_READY`. 입력 다운로드 실패는 조건에 따라 `PROCESSING → QUEUED` 또는 `FAILED`, 처리 실패는 `PROCESSING → FAILED`로 전환합니다. `RESULT_READY`는 **파일 저장 확인**을 뜻하며, 소유자에게만 미리보기를 허용합니다. 검수 승인이나 공개를 의미하지 않습니다.
 - 자동 점유는 실행 가능한 `QUEUED` 작업을 `queued_at`, 작업 ID 순으로 선택하고 한 트랜잭션에서 `PROCESSING`으로 바꿉니다. `available_at`이 미래인 작업과 다른 Worker가 잠근 행은 점유하지 않습니다. 선택 후 받은 `leaseId`로 지정 작업의 `/claim`을 호출하면 원본 읽기 URL을 받습니다. `leaseId`가 있는 `/claim` 요청은 현재 유효한 점유의 읽기 URL 갱신에만 사용하며, 작업이 재대기 중이면 이전 `leaseId`로 요청해도 `409`를 반환하고 새 시도를 만들지 않습니다. 작업 ID를 지정하고 `leaseId: null`을 보내는 기존 수동 점유는 `QUEUED` 작업에만 허용하며, 이 경로에는 대기 순서가 적용되지 않습니다. 만료된 `PROCESSING` 작업은 기존 점유 ID나 새 점유 요청으로 재점유할 수 없고 `409`를 반환합니다.
@@ -53,6 +54,17 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 - URL은 읽기 5분, 쓰기 최대 15분입니다. Worker 점유는 6시간이며 활성 점유 ID를 보관해야 합니다. 점유 만료만으로는 이전 GPU 계산이 중단됐다고 보지 않으므로 작업은 `PROCESSING`에 남습니다. 이전 실행이 중단됐음을 운영자가 확인했을 때만 별도 복구 토큰으로 `recover-expired`를 호출합니다. `previousExecutionStopped: true`는 필수 선언이며 백엔드가 GPU 실행을 직접 검증하지는 않습니다. 기존 점유 ID가 일치하고 이미 만료됐을 때에만 복구할 수 있습니다. `retryable: true`는 남은 시도가 있으면 기존 30초·60초 지연 후 `QUEUED`, 한도에 도달하면 `FAILED`로 전환하며 `false`는 즉시 `FAILED`입니다. 복구 시 이전 결과 쓰기 권한을 회수하고 결과 키를 지웁니다. 같은 점유 ID의 복구 요청은 중복 적용하지 않고, 새 점유가 시작된 뒤에는 이전 요청을 거부합니다. 결과 URL을 재발급하면 새 저장 키를 사용합니다.
 - `heartbeat`는 현재 `PROCESSING` 작업의 유효한 점유 ID에만 허용하고, 점유 만료 시각을 최소 호출 시점 6시간 뒤까지 연장합니다. 이미 만료됐거나 완료·실패한 작업의 점유는 되살리지 않습니다. 점유 횟수는 늘어나지 않습니다. Worker의 단발 명령은 한 번만 갱신하고, `run-process`와 `process-next`는 로컬 처리 명령 실행 중 60초마다 호출합니다.
 - 상태 코드는 요청 형식 오류 `400`, 인증 실패 `401`, 없거나 소유자가 아닌 작업 `404`, 미완료·권한 없는 점유·크기 불일치 등 상태 충돌 `409`, 스토리지 오류 `502`입니다. 완료 요청은 동일 작업/점유에서 다시 호출할 수 있습니다. 잘못된 원본을 다시 올리려면 새 작업을 생성합니다.
+
+### 충돌 파일
+
+[결정 0011](../docs/decisions/0011-listing-details-photos-collision.md)에 따라 결과에는 선택적으로 충돌 데이터 GLB를 붙일 수 있습니다. 충돌 파일이 없어도 작업은 지금처럼 `RESULT_READY`가 됩니다.
+
+- `collision-upload`는 같은 점유로 `result-upload`를 먼저 받은 뒤에만 호출하며, 그 전이면 `409`입니다. 키는 현재 결과 키와 같은 접두사의 `outputs/<작업 ID>/<결과 ID>/room.collision.glb`입니다. 다시 호출하면 이전 쓰기 권한을 회수하고 같은 키로 새 권한을 줍니다. `result-upload`를 다시 받으면 결과 키가 바뀌므로 저장된 충돌 키를 지우고 충돌 쓰기 권한도 회수합니다.
+- `result-complete`는 충돌 키가 기록돼 있으면 충돌 쓰기 권한도 회수하고 저장된 GLB의 크기를 선언값과 비교합니다. 다르거나 객체가 없으면 `409`이며 상태를 바꾸지 않습니다. GLB 업로드에 실패해 PLY만으로 완료하려면 `skipCollision: true`를 보냅니다. 이때 충돌 키를 지우고 권한을 회수한 뒤 PLY만 확인합니다.
+- GLB는 PLY와 같은 좌표계·단위의 삼각형 메시입니다. 백엔드는 크기만 확인하고 내용·좌표계는 검사하지 않습니다.
+- 미리보기 응답은 기존 형식을 유지하고 필드 하나를 더한 `{url, method, expiresAt, sizeBytes, collision}`입니다. 기존 소비자는 그대로 동작합니다. 방문자 투어 응답은 `{tourId, transfer, collision}`입니다. `collision`은 충돌 파일이 있으면 PLY와 같은 만료 시각의 읽기 `transfer`, 없으면 `null`입니다.
+- 읽기 권한은 PLY와 GLB 두 개를 발급합니다. 둘째 발급이 실패하거나 방문자 투어의 발급 후 재확인에서 공개 상태가 바뀌었으면 발급한 권한을 모두 회수합니다.
+- 수동 복구로 결과 키를 지울 때 충돌 키와 쓰기 권한도 함께 지웁니다.
 
 ### 처리 실패 보고
 
@@ -79,7 +91,7 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 
 [결정 0009](../docs/decisions/0009-listing-tour-versions.md)에 따른 API입니다.
 
-매물 API는 등록자·관리자·방문자 경로 모두 Google 로그인을 켠 환경(`BANGPICK_AUTH_ENABLED=true`)에서만 제공하며, 로그인을 끈 환경에서는 열리지 않습니다(세션 없는 조회 `401`, 상태 변경 `403`). 회원 세션으로 인증하고 매물 소유자를 확인하며, 상태를 바꾸는 요청에는 기존처럼 CSRF 토큰이 필요합니다. 로그인을 끈 개발 토큰 모드의 작업 소유자는 회원이 아니므로 매물을 가질 수 없습니다. 방문자 API(`/api/public/**`)는 로그인 없이 호출하며 공개 매물만 다룹니다. 관리자 API는 `/api/admin/**`의 기존 역할 확인을 따릅니다. Worker API와 처리 명령 인터페이스는 바뀌지 않습니다.
+매물 API는 등록자·관리자·방문자 경로 모두 Google 로그인을 켠 환경(`BANGPICK_AUTH_ENABLED=true`)에서만 제공하며, 로그인을 끈 환경에서는 열리지 않습니다(세션 없는 조회 `401`, 상태 변경 `403`). 회원 세션으로 인증하고 매물 소유자를 확인하며, 상태를 바꾸는 요청에는 기존처럼 CSRF 토큰이 필요합니다. 로그인을 끈 개발 토큰 모드의 작업 소유자는 회원이 아니므로 매물을 가질 수 없습니다. 방문자 API(`/api/public/**`)는 로그인 없이 호출하며 공개 매물만 다룹니다. 관리자 API는 `/api/admin/**`의 기존 역할 확인을 따릅니다. 기존 Worker API와 처리 명령 인터페이스는 호환되며, 충돌 파일 업로드(`collision-upload`, `skipCollision`)만 선택적으로 추가됩니다.
 
 | 호출자 | HTTP·경로 | 요청 JSON | 성공 응답 |
 | --- | --- | --- | --- |
@@ -87,6 +99,12 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 | 등록자 | `GET /api/listings/mine` | 본문 없음 | `[ownerListing]` |
 | 등록자 | `GET /api/listings/{listingId}` | 본문 없음 | `ownerListing` |
 | 등록자 | `PATCH /api/listings/{listingId}` | `ownerListing`의 수정 가능 필드 일부 | `ownerListing` |
+| 등록자 | `DELETE /api/listings/{listingId}` | 본문 없음 | `204` |
+| 등록자 | `GET /api/listings/{listingId}/photos` | 본문 없음 | `[ownerPhoto]` |
+| 등록자 | `POST /api/listings/{listingId}/photos` | `{contentType, sizeBytes}` | `{photoId, transfer}` |
+| 등록자 | `POST /api/listings/{listingId}/photos/{photoId}/complete` | 본문 없음 | `ownerPhoto` |
+| 등록자 | `PUT /api/listings/{listingId}/photos/order` | `{photoIds}` | `204` |
+| 등록자 | `DELETE /api/listings/{listingId}/photos/{photoId}` | 본문 없음 | `204` |
 | 등록자 | `POST /api/media/jobs` | `{contentType, sizeBytes, listingId?}` | `{jobId, transfer}` (기존과 같음) |
 | 등록자 | `GET /api/listings/{listingId}/jobs` | 본문 없음 | `[{jobId, status, errorCode, attemptCount, createdAt}]` |
 | 등록자 | `GET /api/listings/{listingId}/tours` | 본문 없음 | `[tour]` |
@@ -97,22 +115,45 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 | 관리자 | `POST /api/admin/listings/{listingId}/hide` | 본문 없음 | `{listingId, status}` (`HIDDEN`) |
 | 관리자 | `POST /api/admin/listings/{listingId}/unhide` | 본문 없음 | `{listingId, status}` (`DRAFT`) |
 | 방문자 | `GET /api/public/listings?bbox=minLng,minLat,maxLng,maxLat` | 본문 없음 | `[publicListing]` (최대 200개) |
-| 방문자 | `GET /api/public/listings/{listingId}` | 본문 없음 | `publicListing` + `description` |
-| 방문자 | `POST /api/public/listings/{listingId}/tour` | 본문 없음 | `{tourId, transfer}` |
+| 방문자 | `GET /api/public/listings/{listingId}` | 본문 없음 | `publicListingDetail` |
+| 방문자 | `POST /api/public/listings/{listingId}/tour` | 본문 없음 | `{tourId, transfer, collision}` |
 
 ### 응답 형식
 
-- `ownerListing`은 `{listingId, status, title, description, address, regionName, latitude, longitude, depositWon, monthlyRentWon, areaM2, roomType, publishedTourId, createdAt, updatedAt}`입니다. `listingId`, `status`, `publishedTourId`, 시각 필드는 수정할 수 없습니다. 금액은 원 단위 정수, `roomType`은 `ONE_ROOM`·`TWO_ROOM`·`OFFICETEL`·`OTHER` 중 하나입니다. 상세 주소와 정확한 좌표는 소유자 본인의 응답에만 담깁니다. 관리자 응답에도 넣지 않습니다.
+- `ownerListing`은 `{listingId, status, title, description, address, addressDetail, buildingName, regionName, latitude, longitude, propertyType, transactionType, roomStructure, salePriceWon, depositWon, monthlyRentWon, maintenanceFeeWon, maintenanceIncluded, areaM2, supplyAreaM2, floor, totalFloors, roomCount, bathroomCount, direction, directionBasis, approvalDate, parkingAvailable, heatingType, moveInType, moveInDate, minContractMonths, petsAllowed, moveInRegistration, jeonseLoanAvailable, options, publishedTourId, createdAt, updatedAt}`입니다. `listingId`, `status`, `publishedTourId`, 시각 필드는 수정할 수 없습니다. 상세 주소(`address`·`addressDetail`), 건물명, 정확한 좌표는 소유자 본인의 응답에만 담깁니다. 관리자 응답에도 넣지 않습니다.
+- 값의 규칙([결정 0011](../docs/decisions/0011-listing-details-photos-collision.md)): `null`은 미확인·미입력이고, 숫자 0과 `false`는 실제 값입니다. 금액은 원 단위 0 이상 정수, 면적은 0 초과 99999.99 이하 ㎡(소수 둘째 자리), 해당 층(`floor`)은 -10~200의 정수(지하는 음수, 0도 허용), 전체 층수(`totalFloors`)는 1~200이며 둘 다 있으면 `floor ≤ totalFloors`여야 합니다(아니면 `400`). 방·욕실 개수는 0~50, 최소 계약 기간은 1~120개월, 날짜는 `YYYY-MM-DD`입니다. `addressDetail`은 100자, `buildingName`은 100자까지입니다.
+- 코드 값: `propertyType` `APARTMENT`·`VILLA`·`HOUSE`·`OFFICETEL`, `transactionType` `SALE`·`JEONSE`·`MONTHLY`·`SHORT_TERM`, `roomStructure` `OPEN_ONE_ROOM`·`SEPARATED_ONE_ROOM`·`DUPLEX`·`TWO_ROOM`·`THREE_PLUS_ROOM`, `direction` `N`·`NE`·`E`·`SE`·`S`·`SW`·`W`·`NW`, `directionBasis` `MAIN_ROOM`·`LIVING_ROOM`·`ENTRANCE`, `heatingType` `INDIVIDUAL`·`CENTRAL`·`DISTRICT`, `moveInType` `IMMEDIATE`·`NEGOTIABLE`·`DATE`. 알 수 없는 코드는 `400`입니다. 입주 시기가 `DATE`이면 `moveInDate`가 있어야 하고(없으면 `400`), 다른 값으로 바꾸거나 지우면 `moveInDate`를 함께 지웁니다.
+- `options`와 `maintenanceIncluded`는 코드 배열이며 `PATCH`에서 배열 전체로 바꿉니다. 중복 코드는 `400`이고 응답은 코드 이름순입니다. 빈 배열은 "없음"이 아니라 "선택한 항목 없음"이고, `null`을 보내면 빈 배열과 같습니다. 옵션 코드는 `REFRIGERATOR`·`WASHER`·`AIR_CONDITIONER`·`BED`·`WARDROBE`·`DESK`·`TV`·`INDUCTION`·`GAS_RANGE`·`MICROWAVE`·`ELEVATOR`·`CCTV`·`DOOR_SECURITY`·`INTERPHONE`·`INTERNET`·`VERANDA`·`PARKING_LOT`, 관리비 포함 항목은 `WATER`·`ELECTRICITY`·`GAS`·`INTERNET`·`TV`·`CLEANING`·`HEATING`입니다.
+- 기존 매물의 이전(V8): `roomType`의 `ONE_ROOM`은 `roomCount = 1`, `TWO_ROOM`은 `roomStructure = TWO_ROOM`·`roomCount = 2`, `OFFICETEL`은 `propertyType = OFFICETEL`로 옮기고 `OTHER`는 옮기지 않습니다. 거래 유형은 월세가 0이면 `JEONSE`(이때 월세는 `null`로 지움), 0보다 크면 `MONTHLY`, 없으면 `null`입니다. `roomType` 필드는 요청·응답에서 뺐습니다.
+- `ownerPhoto`는 `{photoId, status, contentType, sizeBytes, position, createdAt, transfer}`입니다. `status`는 `UPLOADING`·`READY`, `position`은 `READY` 사진의 0부터의 순서이며 0이 대표 사진이고 `UPLOADING`이면 `null`입니다. `transfer`는 `READY`일 때 5분 읽기 URL, 그 밖에는 `null`입니다. 사진 목록은 `READY`를 `position` 순으로, 이어서 `UPLOADING`을 `createdAt` 순으로 담습니다.
 - `tour`는 `{tourId, jobId, reviewStatus, createdAt, reviewedAt, approvedAt, published}`입니다. 등록자는 결과를 기존 `POST /api/media/jobs/{jobId}/preview`로 미리 봅니다.
-- `publicListing`은 `{listingId, title, regionName, approxLatitude, approxLongitude, depositWon, monthlyRentWon, areaM2, roomType}`입니다. 상세 주소, 정확한 좌표, 소유자 ID, 작업 ID, 저장 키는 넣지 않습니다.
-- 작업 목록의 `errorCode`·`attemptCount`는 기존 `GET /api/media/jobs/{jobId}`와 같은 규칙으로 채웁니다.
-- 시각은 ISO 8601입니다. 목록은 `createdAt` 내림차순입니다. 방문자 목록은 `listingId` 순으로 최대 200개를 반환합니다.
-- 방문자 `tour`의 `transfer`는 기존 형식이며 5분 읽기 URL입니다. 이 경로는 회원과 무관한 읽기 권한만 발급하므로 CSRF 검사에서 제외합니다.
+- `publicListing`은 `{listingId, title, regionName, approxLatitude, approxLongitude, propertyType, transactionType, roomStructure, roomCount, salePriceWon, depositWon, monthlyRentWon, areaM2}`입니다. 가격은 거래 유형에 맞는 것만 담고 나머지는 `null`입니다(매매는 매매가, 전세는 보증금, 월세·단기임대는 보증금과 월세). 저장된 다른 가격은 등록자 응답에만 남습니다.
+- `publicListingDetail`은 `publicListing`에 `description`, `maintenanceFeeWon`, `maintenanceIncluded`, `supplyAreaM2`, `floor`, `totalFloors`, `bathroomCount`, `direction`, `directionBasis`, `approvalYear`, `parkingAvailable`, `heatingType`, `moveInType`, `moveInDate`, `minContractMonths`, `petsAllowed`, `moveInRegistration`, `jeonseLoanAvailable`, `options`, `photos: [{photoId, transfer}]`를 더합니다. 사용승인일은 날짜 대신 연도(`approvalYear`)만 공개합니다. 지역명과 정확한 사용승인일·전체 층수를 함께 공개하면 건축물대장과 대조해 건물을 특정할 수 있기 때문입니다. 상세 주소, 건물명, 정확한 좌표, 소유자 ID, 작업 ID, 저장 키는 넣지 않습니다.
+- 시각은 ISO 8601입니다. 목록은 따로 적지 않으면 `createdAt` 내림차순입니다. 방문자 목록은 `listingId` 순으로 최대 200개를 반환합니다.
+- 방문자 `tour`의 `transfer`는 기존 형식이며 5분 읽기 URL입니다. `collision`은 [충돌 파일](#충돌-파일) 규칙을 따릅니다. 이 경로는 회원과 무관한 읽기 권한만 발급하므로 CSRF 검사에서 제외합니다.
 - 이 절의 모든 응답에는 `Cache-Control: no-store`가 붙습니다. 숨김·공개 해제 뒤 공유 캐시에 매물 정보가 남지 않게 하기 위함입니다.
 
 ### 위치 공개
 
 근사 좌표는 정확한 좌표의 위도·경도를 각각 0.01° 격자 칸의 중심(`floor(값 / 0.01) × 0.01 + 0.005`)으로 바꾼 값이며, 좌표를 저장하거나 바꿀 때 함께 저장합니다. 방문자 목록의 `bbox` 포함 여부, 정렬, 200개 선택은 모두 저장된 근사 좌표로만 판단합니다. 정확한 좌표로 필터링하면 `bbox`를 좁혀 가며 실제 위치를 역추적할 수 있기 때문입니다. 같은 칸 안의 매물은 정확한 좌표와 관계없이 어떤 `bbox`에서도 같은 결과를 내야 합니다.
+
+### 매물 사진
+
+- 등록자는 매물마다 최대 10장(`UPLOADING` 포함)을 올립니다. 형식은 `image/jpeg`·`image/webp`, 장당 최대 5 MiB입니다. 브라우저는 크기와 관계없이 **모든 사진을 다시 인코딩**해 긴 변 1600px 이하로 줄이고 EXIF(촬영 위치 GPS 포함)를 지운 뒤 올립니다. 백엔드는 파일 내용을 검사하지 않으므로 API로 직접 올린 파일의 메타데이터는 막지 못합니다.
+- `POST .../photos`는 `UPLOADING` 행을 만들고 키 `photos/<매물 ID>/<사진 ID>.<jpg|webp>`의 15분 쓰기 URL을 줍니다. 10장을 넘으면 `409`입니다. `HIDDEN`이면 `409`입니다.
+- `complete`는 쓰기 권한을 회수하고 저장 객체 크기를 선언값과 비교해 `READY`로 바꾸며 순서의 맨 뒤에 둡니다. 크기가 다르거나 객체가 없으면(쓰기 URL이 만료돼 올리지 못한 경우 포함) `409`이고 행은 `UPLOADING`으로 남습니다. 이 행은 등록자가 지울 때까지 장수에 포함됩니다. 이미 `READY`면 현재 값을 반환합니다. 업로드 도중 매물이 숨겨져도 `complete`는 허용해 장수가 묶이지 않게 합니다.
+- `order`의 `photoIds`는 `READY` 사진 전체를 중복 없이 한 번씩 담아야 하며, 다르면 `400`입니다. 읽기 URL을 다시 만들지 않도록 `204`로 응답합니다.
+- 사진 `DELETE`는 `UPLOADING`이면 쓰기 권한부터 회수하고, 객체를 지운 뒤(이미 없으면 성공으로 봄) 행을 지우고 뒤의 순서를 당깁니다. 객체 삭제가 실패하면 `502`이며 행은 남아 다시 지울 수 있습니다.
+- 목록 조회(`GET .../photos`)는 `HIDDEN`에서도 허용합니다.
+- 상태 확인은 매물 행을 잠근 짧은 트랜잭션에서 하고, 스토리지 호출은 잠금 밖에서 합니다.
+- 방문자 상세는 공개 매물의 `READY` 사진마다 5분 읽기 URL을 만든 뒤 공개 상태를 다시 확인합니다. 그사이 공개 해제·숨김이 커밋됐으면 발급한 URL을 모두 회수하고 `404`입니다. URL 발급이 중간에 실패하면 발급한 URL을 회수하고 사진 없이(`photos: []`) 응답합니다. 스토리지가 설정되지 않은 환경도 사진 없이 응답합니다.
+- 스토리지가 설정되지 않은 환경에서 등록자 사진 API는 `503`입니다.
+
+### 매물 삭제
+
+- 등록자 `DELETE`는 `DRAFT`만 받습니다(`PUBLISHED`·`HIDDEN`은 `409`). 매물 행을 잠근 짧은 트랜잭션에서 `DELETED`로 바꿔 동시 요청(사진 업로드·공개·숨김)을 막은 뒤, 잠금 밖에서 사진의 쓰기 권한 회수와 객체 삭제를 시도합니다. 정리에 실패한 사진 행과 객체는 남고 응답은 `204`입니다. 남은 자료의 정리는 보관 정책과 함께 정합니다.
+- `DELETED` 매물은 등록자·관리자·방문자 매물 API에서 `404`이고, 내 매물 목록(`mine`)에서 빠지며, `listingId`로 새 작업을 만들 수 없습니다(`404`). 다시 `DELETE`해도 `404`입니다. 이미 만든 작업은 소유자가 작업 ID로 계속 조회·미리보기할 수 있습니다.
+- 스토리지가 설정되지 않은 환경에서도 삭제는 허용합니다. 이때 사진 객체 정리는 하지 않습니다.
 
 ### 상태와 전환
 
@@ -122,11 +163,13 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 | `PUBLISHED` | 허용, 공개 필수 필드 삭제는 `409` | 공개 버전 교체 | `DRAFT` | `HIDDEN` | `409` |
 | `HIDDEN` | `409` | `409` | `409` | 현재 값 반환 | `DRAFT` |
 
-- **공개 조건:** 제목·상세 주소·지역명·좌표·보증금·월세가 있고, `tourId`가 같은 매물의 `APPROVED` 버전이어야 합니다.
-- **불변 조건:** `PUBLISHED`이면 `publishedTourId`가 같은 매물의 `APPROVED` 버전이고, `DRAFT`·`HIDDEN`이면 `null`입니다. `unpublish`와 `hide`는 `publishedTourId`를 비웁니다.
+`DELETED`는 등록자 `DELETE`로만 들어가며 이후 모든 요청이 `404`입니다([매물 삭제](#매물-삭제)). 사진 업로드·순서 변경·삭제는 `DRAFT`·`PUBLISHED`에서만 허용하고 `HIDDEN`은 `409`입니다.
+
+- **공개 조건:** 제목·상세 주소·지역명·좌표·거래 유형과 거래 유형별 가격(`SALE`은 0보다 큰 매매가, `JEONSE`는 0보다 큰 보증금, `MONTHLY`·`SHORT_TERM`은 보증금과 0보다 큰 월세)이 있고, `tourId`가 같은 매물의 `APPROVED` 버전이어야 합니다. 공개 중인 매물에 `PATCH`해서 이 조건이 깨지면 `409`입니다.
+- **불변 조건:** `PUBLISHED`이면 `publishedTourId`가 같은 매물의 `APPROVED` 버전이고, `DRAFT`·`HIDDEN`·`DELETED`이면 `null`입니다. `unpublish`와 `hide`는 `publishedTourId`를 비웁니다.
 - **동시 요청:** 매물·투어 상태를 바꾸는 요청은 매물 행을 먼저 잠그고 투어 행을 잠근 뒤 조건을 확인합니다. 그래서 `publish`와 `hide`, `publish`와 `reject`는 순서대로 적용되며 나중에 커밋한 쪽이 불변 조건을 깨지 않습니다. 같은 매물에 서로 다른 `publish`가 겹치면 나중에 커밋한 버전이 공개됩니다.
 - **숨김 중:** 진행 중인 작업은 계속 처리되고 투어 버전도 생성됩니다. 등록자의 승인·반려·공개는 `409`이며 미리보기는 허용합니다.
-- **작업 생성:** `listingId`가 있으면 등록자 본인의 `HIDDEN`이 아닌 매물이어야 합니다. 개발 토큰 모드에서 `listingId`를 보내면 `400`입니다. 생략하면 기존 개발 경로처럼 매물 없이 만듭니다.
+- **작업 생성:** `listingId`가 있으면 등록자 본인의 `HIDDEN`·`DELETED`가 아닌 매물이어야 합니다(`HIDDEN`은 `409`, `DELETED`는 `404`). 개발 토큰 모드에서 `listingId`를 보내면 `400`입니다. 생략하면 기존 개발 경로처럼 매물 없이 만듭니다.
 - **투어 버전:** 매물에 연결된 작업이 `RESULT_READY`가 되는 트랜잭션에서 `PENDING`으로 하나 만듭니다. 작업당 하나이므로 완료 보고를 다시 호출해도 중복되지 않습니다. 결과 파일은 작업의 결과 키를 그대로 쓰며, `RESULT_READY` 이후 작업의 결과 키는 바뀌지 않습니다. 재처리는 새 작업과 새 투어 버전입니다.
 - **검수:** `PENDING → APPROVED | REJECTED`이고, `APPROVED`는 공개 중이 아닐 때만 `REJECTED`로 바꿀 수 있습니다. `REJECTED`는 최종 상태입니다. 다시 공개하려면 새 영상을 올려 새 작업을 만듭니다. 같은 상태로의 요청은 현재 값을 반환하고 시각을 바꾸지 않습니다. `reviewedAt`은 마지막 검수 시각, `approvedAt`은 처음 승인한 시각입니다. 원본 보관 기한은 현재 `APPROVED`인 버전의 `approvedAt`만 기준으로 하며, 반려되거나 승인이 취소된 버전의 원본에는 적용하지 않습니다.
 - **경로 확인:** 중첩 경로는 `tourId`와 `listingId`를 함께 조건으로 조회합니다. 투어가 그 매물에 속하지 않거나, 매물이 본인 소유가 아니거나, 없으면 모두 `404`입니다.
