@@ -1,27 +1,23 @@
-import { type ComponentType, StrictMode } from 'react'
+import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { App } from './app/App'
 import './index.css'
-import App from './App.tsx'
 
-const root = createRoot(document.getElementById('root')!)
+async function prepare() {
+  if (!import.meta.env.DEV) return
+  // 라우터가 현재 주소를 읽기 전에 개발 페이지의 로그인 복귀 주소를 복원한다.
+  const { restoreDevAuthReturn } = await import('./dev/navigation')
+  restoreDevAuthReturn()
+  if (import.meta.env.VITE_API_MOCK === '1') {
+    const { startMocking } = await import('./mocks/browser')
+    await startMocking()
+  }
+}
 
-function render(Page: ComponentType) {
-  root.render(
+void prepare().then(() => {
+  createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <Page />
+      <App />
     </StrictMode>,
   )
-}
-
-if (import.meta.env.DEV) {
-  void Promise.all([import('./dev/navigation'), import('./dev/DevPages')]).then(
-    ([{ currentDevPath, DEV_HOME, DEV_AUTH }, { DevHome, DevAuth }]) => {
-      const path = currentDevPath()
-      if (path === DEV_HOME) render(DevHome)
-      else if (path === DEV_AUTH) render(DevAuth)
-      else render(App)
-    },
-  )
-} else {
-  render(App)
-}
+})

@@ -93,6 +93,8 @@ class MediaJobs {
     }
     record LeaseHeartbeat(Instant leaseExpiresAt) {}
     record JobView(UUID jobId, Status status) {}
+    /** 소유자 조회 응답. 실패 코드는 그 실패가 현재 상태를 설명할 때만 채운다. */
+    record JobDetail(UUID jobId, Status status, String errorCode, int attemptCount, Instant retryAvailableAt) {}
 
     private final MediaJobRepository repository;
     private final MediaStorage storage;
@@ -128,8 +130,13 @@ class MediaJobs {
         return new JobView(id, Status.QUEUED);
     }
 
-    public JobView status(String owner, UUID id) {
-        return view(owned(load(id), owner));
+    public JobDetail status(String owner, UUID id) {
+        MediaJob job = owned(load(id), owner);
+        // last_error_code는 새 점유 후에도 남으므로, 재시도 대기 중이거나 최종 실패일 때만 노출한다.
+        boolean waitingForRetry = job.status() == Status.QUEUED && job.attemptCount() > 0;
+        boolean failureApplies = waitingForRetry || job.status() == Status.FAILED;
+        return new JobDetail(job.id(), job.status(), failureApplies ? job.lastErrorCode() : null,
+                job.attemptCount(), waitingForRetry ? job.availableAt() : null);
     }
 
     public Transfer preview(String owner, UUID id) {
