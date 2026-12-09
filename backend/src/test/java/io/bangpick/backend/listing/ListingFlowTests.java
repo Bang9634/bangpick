@@ -44,7 +44,7 @@ class ListingFlowTests {
     static final Map<String, Object> COMPLETE_FIELDS = Map.of(
             "address", "서울특별시 중구 세종대로 110 101호", "regionName", "서울 중구 태평로1가",
             "latitude", 37.566535, "longitude", 126.977969, "depositWon", 10_000_000, "monthlyRentWon", 600_000,
-            "areaM2", 23.5, "roomType", "ONE_ROOM", "description", "남향 원룸");
+            "areaM2", 23.5, "transactionType", "MONTHLY", "description", "남향 원룸");
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -232,11 +232,13 @@ class ListingFlowTests {
         call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("latitude", 91, "longitude", 0));
         call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("depositWon", -1));
         call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("depositWon", 1.5));
-        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("roomType", "CASTLE"));
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("transactionType", "CASTLE"));
+        // 결정 0011 이후 roomType은 수정할 수 없는 필드다.
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("roomType", "ONE_ROOM"));
         call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("title", " "));
         call(400, post("/api/listings").with(csrf()), owner, Map.of());
-        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("roomType", Map.of()));
-        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("roomType", java.util.List.of()));
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("propertyType", Map.of()));
+        call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("propertyType", java.util.List.of()));
         call(400, patch("/api/listings/" + listing).with(csrf()), owner, "{\"areaM2\": 1e500}");
         call(400, patch("/api/listings/" + listing).with(csrf()), owner, "{\"latitude\": 1e500, \"longitude\": 0}");
         call(400, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("title", "가".repeat(101)));
@@ -256,6 +258,120 @@ class ListingFlowTests {
         call(200, patch("/api/listings/" + published).with(csrf()), owner, Map.of("latitude", 37.512, "longitude", 127.0));
         assertThat(jdbc.queryForObject("SELECT approx_latitude FROM listings WHERE id = ?", BigDecimal.class, published))
                 .isEqualByComparingTo("37.515");
+    }
+
+    @Test
+    void ownerEditsDetailsAndVisitorsSeeThemWithoutPrivateLocation() throws Exception {
+        var owner = session(member("USER"));
+        String listing = publishedListing(owner, 37.5, 127.0);
+        Map<String, Object> details = new java.util.HashMap<>();
+        details.put("propertyType", "OFFICETEL");
+        details.put("roomStructure", "SEPARATED_ONE_ROOM");
+        details.put("addressDetail", "101동 1203호");
+        details.put("buildingName", "시청 오피스텔");
+        details.put("maintenanceFeeWon", 0);
+        details.put("maintenanceIncluded", java.util.List.of("WATER", "INTERNET"));
+        details.put("options", java.util.List.of("WASHER", "AIR_CONDITIONER", "BED"));
+        details.put("floor", -1);
+        details.put("totalFloors", 15);
+        details.put("roomCount", 1);
+        details.put("bathroomCount", 1);
+        details.put("direction", "S");
+        details.put("directionBasis", "MAIN_ROOM");
+        details.put("approvalDate", "2015-03-02");
+        details.put("parkingAvailable", false);
+        details.put("heatingType", "INDIVIDUAL");
+        details.put("moveInType", "DATE");
+        details.put("moveInDate", "2027-01-15");
+        details.put("minContractMonths", 12);
+        details.put("petsAllowed", true);
+        details.put("supplyAreaM2", 33.06);
+        JsonNode edited = call(200, patch("/api/listings/" + listing).with(csrf()), owner, details);
+        assertThat(edited.path("options")).extracting(JsonNode::asString)
+                .containsExactly("AIR_CONDITIONER", "BED", "WASHER");
+        assertThat(edited.path("maintenanceFeeWon").asLong()).isZero();
+        assertThat(edited.path("parkingAvailable").asBoolean(true)).isFalse();
+        // 입력하지 않은 항목은 미확인(null)으로 남는다.
+        assertThat(edited.path("moveInRegistration").isNull()).isTrue();
+        assertThat(edited.path("addressDetail").asString()).isEqualTo("101동 1203호");
+
+        JsonNode visitor = call(200, get("/api/public/listings/" + listing), null);
+        assertThat(visitor.path("floor").asInt()).isEqualTo(-1);
+        assertThat(visitor.path("transactionType").asString()).isEqualTo("MONTHLY");
+        assertThat(visitor.path("maintenanceIncluded")).extracting(JsonNode::asString).containsExactly("INTERNET", "WATER");
+        assertThat(visitor.path("approvalYear").asInt()).isEqualTo(2015);
+        assertThat(visitor.path("roomCount").asInt()).isEqualTo(1);
+        for (String hidden : java.util.List.of("address", "addressDetail", "buildingName", "latitude", "longitude",
+                "approvalDate", "summary")) {
+            assertThat(visitor.has(hidden)).as(hidden).isFalse();
+        }
+        JsonNode area = call(200, get("/api/public/listings?bbox=126.9,37.4,127.1,37.6"), null);
+        JsonNode summary = java.util.stream.StreamSupport.stream(area.spliterator(), false)
+                .filter(node -> node.path("listingId").asString().equals(listing)).findFirst().orElseThrow();
+        assertThat(summary.path("propertyType").asString()).isEqualTo("OFFICETEL");
+        assertThat(summary.has("options")).isFalse();
+
+        // 다른 입주 시기로 바꾸면 날짜를 지우고, 배열은 통째로 바뀐다(null은 빈 배열).
+        Map<String, Object> change = new java.util.HashMap<>();
+        change.put("moveInType", "IMMEDIATE");
+        change.put("options", null);
+        JsonNode changed = call(200, patch("/api/listings/" + listing).with(csrf()), owner, change);
+        assertThat(changed.path("moveInDate").isNull()).isTrue();
+        assertThat(changed.path("options")).isEmpty();
+        assertThat(changed.path("maintenanceIncluded")).hasSize(2);
+    }
+
+    @Test
+    void detailFieldsRejectInvalidValues() throws Exception {
+        var owner = session(member("USER"));
+        String listing = createListing(owner, "검증 매물");
+        String path = "/api/listings/" + listing;
+        call(400, patch(path).with(csrf()), owner, Map.of("options", java.util.List.of("JACUZZI")));
+        call(400, patch(path).with(csrf()), owner, Map.of("options", java.util.List.of("BED", "BED")));
+        call(400, patch(path).with(csrf()), owner, Map.of("options", "BED"));
+        call(400, patch(path).with(csrf()), owner, Map.of("maintenanceIncluded", java.util.List.of("BED")));
+        call(400, patch(path).with(csrf()), owner, Map.of("floor", 5, "totalFloors", 3));
+        call(400, patch(path).with(csrf()), owner, Map.of("floor", 201));
+        call(400, patch(path).with(csrf()), owner, Map.of("roomCount", 1.5));
+        call(400, patch(path).with(csrf()), owner, Map.of("minContractMonths", 0));
+        call(400, patch(path).with(csrf()), owner, Map.of("approvalDate", "2015-02-30"));
+        call(400, patch(path).with(csrf()), owner, Map.of("approvalDate", "20150302"));
+        call(400, patch(path).with(csrf()), owner, Map.of("approvalDate", "0000-01-01"));
+        call(400, patch(path).with(csrf()), owner, Map.of("parkingAvailable", "yes"));
+        call(400, patch(path).with(csrf()), owner, Map.of("moveInType", "DATE"));
+        call(400, patch(path).with(csrf()), owner, Map.of("direction", "NORTH"));
+        call(400, patch(path).with(csrf()), owner, Map.of("addressDetail", "가".repeat(101)));
+        // 0과 false는 실제 값으로 저장된다.
+        JsonNode zero = call(200, patch(path).with(csrf()), owner, Map.of("bathroomCount", 0, "petsAllowed", false));
+        assertThat(zero.path("bathroomCount").isNull()).isFalse();
+        assertThat(zero.path("bathroomCount").asInt(-1)).isZero();
+    }
+
+    @Test
+    void publicationNeedsThePriceOfTheTransactionType() throws Exception {
+        var owner = session(member("USER"));
+        String listing = publishedListing(owner, 37.5, 127.0);
+        String path = "/api/listings/" + listing;
+        // 매매로 바꾸려면 매매가가 있어야 공개 상태를 유지할 수 있다.
+        call(409, patch(path).with(csrf()), owner, Map.of("transactionType", "SALE"));
+        call(409, patch(path).with(csrf()), owner, Map.of("transactionType", "SALE", "salePriceWon", 0));
+        JsonNode sale = call(200, patch(path).with(csrf()), owner, Map.of("transactionType", "SALE",
+                "salePriceWon", 350_000_000L));
+        assertThat(sale.path("status").asString()).isEqualTo("PUBLISHED");
+        // 등록자에게는 저장된 보증금·월세가 남지만 방문자에게는 매매가만 보인다.
+        assertThat(sale.path("monthlyRentWon").asLong()).isEqualTo(600_000L);
+        JsonNode visitorSale = call(200, get("/api/public/listings/" + listing), null);
+        assertThat(visitorSale.path("salePriceWon").asLong()).isEqualTo(350_000_000L);
+        assertThat(visitorSale.path("depositWon").isNull()).isTrue();
+        assertThat(visitorSale.path("monthlyRentWon").isNull()).isTrue();
+        Map<String, Object> clearType = new java.util.HashMap<>();
+        clearType.put("transactionType", null);
+        call(409, patch(path).with(csrf()), owner, clearType);
+        // 전세는 보증금만 있으면 된다.
+        Map<String, Object> jeonse = new java.util.HashMap<>();
+        jeonse.put("transactionType", "JEONSE");
+        jeonse.put("monthlyRentWon", null);
+        call(200, patch(path).with(csrf()), owner, jeonse);
     }
 
     @Test
