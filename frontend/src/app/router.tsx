@@ -1,5 +1,5 @@
 import { createBrowserRouter, type RouteObject } from 'react-router'
-import { HomePage } from '@/pages/HomePage'
+import { HomePage } from '@/pages/home/HomePage'
 import { NotFoundPage, RouteErrorPage } from '@/pages/ErrorPages'
 import { RootLayout } from './RootLayout'
 
