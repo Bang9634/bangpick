@@ -1,6 +1,7 @@
 package io.bangpick.backend.media;
 
 import static io.bangpick.backend.media.MediaStorage.Access.READ;
+import static io.bangpick.backend.media.MediaStorage.Access.WRITE;
 
 import io.bangpick.backend.media.MediaJob.Status;
 import java.time.Duration;
@@ -12,6 +13,7 @@ import java.util.UUID;
 /** 매물 기능이 쓰는 작업 조회와 결과 읽기 권한 발급. 작업 상태 변경은 제공하지 않는다. */
 public class ListingMedia {
     private static final Duration READ_GRANT_DURATION = Duration.ofMinutes(5);
+    private static final Duration WRITE_GRANT_DURATION = Duration.ofMinutes(15);
 
     public record JobSummary(UUID jobId, String status, String errorCode, int attemptCount, Instant createdAt) {}
 
@@ -46,5 +48,36 @@ public class ListingMedia {
 
     public void revoke(ResultLink link) {
         storage.revoke(link.grantId());
+    }
+
+    // 매물 사진처럼 작업과 무관한 객체의 전송. 키 형식과 크기 제한은 매물 기능이 정한다.
+
+    /** 객체 하나에 15분 쓰기 권한을 발급한다. */
+    public ResultLink grantUpload(String key, long sizeBytes) {
+        Instant expires = Instant.now().plus(WRITE_GRANT_DURATION);
+        var grant = storage.grant(key, WRITE, expires);
+        return new ResultLink(new MediaTransfer(grant.url(), "PUT", expires, sizeBytes), grant.id());
+    }
+
+    /** 객체 하나에 5분 읽기 권한을 발급한다. */
+    public ResultLink grantRead(String key, long sizeBytes) {
+        Instant expires = Instant.now().plus(READ_GRANT_DURATION);
+        var grant = storage.grant(key, READ, expires);
+        return new ResultLink(new MediaTransfer(grant.url(), "GET", expires, sizeBytes), grant.id());
+    }
+
+    /** 권한 ID로 회수한다. 없거나 이미 회수됐으면 성공으로 본다. */
+    public void revokeGrant(String grantId) {
+        storage.revoke(grantId);
+    }
+
+    /** 저장된 객체 크기. 객체가 없으면 409를 던진다. */
+    public long objectSize(String key) {
+        return storage.size(key);
+    }
+
+    /** 객체를 지운다. 이미 없으면 성공으로 본다. */
+    public void deleteObject(String key) {
+        storage.delete(key);
     }
 }

@@ -41,21 +41,24 @@ class PublicListingController {
                                Listing.DirectionBasis directionBasis, Integer approvalYear, Boolean parkingAvailable,
                                Listing.HeatingType heatingType, Listing.MoveInType moveInType, LocalDate moveInDate,
                                Integer minContractMonths, Boolean petsAllowed, Boolean moveInRegistration,
-                               Boolean jeonseLoanAvailable, List<String> options) {
-        static PublicListingDetail of(Listing l) {
+                               Boolean jeonseLoanAvailable, List<String> options,
+                               List<ListingPhotos.PublicPhoto> photos) {
+        static PublicListingDetail of(Listing l, List<ListingPhotos.PublicPhoto> photos) {
             Listing.Details d = l.details();
             return new PublicListingDetail(PublicListing.of(l), l.description(), d.maintenanceFeeWon(),
                     d.maintenanceIncluded(), d.supplyAreaM2(), d.floor(), d.totalFloors(), d.bathroomCount(),
                     d.direction(), d.directionBasis(), d.approvalDate() == null ? null : d.approvalDate().getYear(),
                     d.parkingAvailable(), d.heatingType(), d.moveInType(), d.moveInDate(), d.minContractMonths(),
-                    d.petsAllowed(), d.moveInRegistration(), d.jeonseLoanAvailable(), d.options());
+                    d.petsAllowed(), d.moveInRegistration(), d.jeonseLoanAvailable(), d.options(), photos);
         }
     }
 
     private final Listings listings;
+    private final ListingPhotos photos;
 
-    PublicListingController(Listings listings) {
+    PublicListingController(Listings listings, ListingPhotos photos) {
         this.listings = listings;
+        this.photos = photos;
     }
 
     @GetMapping("/public/listings")
@@ -65,7 +68,8 @@ class PublicListingController {
 
     @GetMapping("/public/listings/{listingId}")
     ResponseEntity<PublicListingDetail> detail(@PathVariable UUID listingId) {
-        return ListingController.noStore(PublicListingDetail.of(listings.publicDetail(listingId)));
+        Listing listing = listings.publicDetail(listingId);
+        return ListingController.noStore(PublicListingDetail.of(listing, photos.publicPhotos(listing.id())));
     }
 
     @PostMapping("/public/listings/{listingId}/tour")

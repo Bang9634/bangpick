@@ -57,8 +57,8 @@ final class ListingRepository {
     }
 
     List<Listing> findByOwner(UUID ownerId) {
-        return withFeatures(jdbc.query(SELECT_LISTING + "WHERE owner_id = ? ORDER BY created_at DESC, id",
-                ListingRepository::readListing, ownerId.toString()));
+        return withFeatures(jdbc.query(SELECT_LISTING + "WHERE owner_id = ? AND status <> ? ORDER BY created_at DESC, id",
+                ListingRepository::readListing, ownerId.toString(), Listing.Status.DELETED.name()));
     }
 
     /**

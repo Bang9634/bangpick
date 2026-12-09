@@ -130,16 +130,43 @@ class Listings {
         return save(listing.withState(Status.DRAFT, null));
     }
 
+    /**
+     * DRAFT 매물을 DELETED로 표시한다. 상태만 바꾸고 커밋해 동시 요청을 막으며, 사진 정리는 호출하는 쪽이
+     * 트랜잭션 밖에서 한다. 정리할 사진 목록을 돌려준다.
+     */
+    @Transactional
+    public Listing markDeleted(UUID owner, UUID id) {
+        Listing listing = owned(repository.findByIdForUpdate(id), owner);
+        if (listing.status() != Status.DRAFT) throw conflict("Only an unpublished, unhidden listing can be deleted");
+        return save(listing.withState(Status.DELETED, null));
+    }
+
+    /** 사진 변경 전 확인. 본인의 숨겨지지 않은 매물 행을 잠근다. 트랜잭션 안에서 호출한다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    Listing lockEditable(UUID owner, UUID id) {
+        return editable(owner, id);
+    }
+
+    /** 사진 조회·완료 전 확인. 숨긴 매물도 허용하고 지운 매물은 404다. 트랜잭션 안에서 호출한다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    Listing lockOwned(UUID owner, UUID id) {
+        return owned(repository.findByIdForUpdate(id), owner);
+    }
+
+    boolean isPublished(UUID id) {
+        return repository.findById(id).filter(listing -> listing.status() == Status.PUBLISHED).isPresent();
+    }
+
     @Transactional
     public Listing hide(UUID id) {
-        Listing listing = repository.findByIdForUpdate(id).orElseThrow(Listings::missing);
+        Listing listing = repository.findByIdForUpdate(id).filter(Listings::notDeleted).orElseThrow(Listings::missing);
         if (listing.status() == Status.HIDDEN) return listing;
         return save(listing.withState(Status.HIDDEN, null));
     }
 
     @Transactional
     public Listing unhide(UUID id) {
-        Listing listing = repository.findByIdForUpdate(id).orElseThrow(Listings::missing);
+        Listing listing = repository.findByIdForUpdate(id).filter(Listings::notDeleted).orElseThrow(Listings::missing);
         if (listing.status() != Status.HIDDEN) throw conflict("The listing is not hidden");
         return save(listing.withState(Status.DRAFT, null));
     }
@@ -187,7 +214,7 @@ class Listings {
 
     /** 작업 생성 전 확인. 숨김 직후 생성된 작업도 계속 처리되므로 여기서 매물을 잠그지 않는다. */
     void requireUploadTarget(UUID listingId, String ownerId) {
-        Listing listing = repository.findById(listingId).orElseThrow(Listings::missing);
+        Listing listing = repository.findById(listingId).filter(Listings::notDeleted).orElseThrow(Listings::missing);
         if (!listing.ownerId().toString().equals(ownerId)) throw missing();
         if (listing.status() == Status.HIDDEN) throw conflict("A hidden listing cannot receive uploads");
     }
@@ -219,8 +246,12 @@ class Listings {
     }
 
     private static Listing owned(java.util.Optional<Listing> listing, UUID owner) {
-        // 남의 매물도 없는 매물과 같은 응답을 준다.
-        return listing.filter(found -> found.ownerId().equals(owner)).orElseThrow(Listings::missing);
+        // 남의 매물과 지운 매물도 없는 매물과 같은 응답을 준다.
+        return listing.filter(found -> found.ownerId().equals(owner) && notDeleted(found)).orElseThrow(Listings::missing);
+    }
+
+    private static boolean notDeleted(Listing listing) {
+        return listing.status() != Status.DELETED;
     }
 
     private static Listing withApproximateLocation(Listing l) {

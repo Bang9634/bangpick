@@ -14,7 +14,8 @@ record Listing(UUID id, UUID ownerId, Status status, String title, String descri
                String addressDetail, String buildingName, String regionName, BigDecimal latitude,
                BigDecimal longitude, BigDecimal approxLatitude, BigDecimal approxLongitude, Details details,
                UUID publishedTourId, Instant createdAt, Instant updatedAt) {
-    enum Status { DRAFT, PUBLISHED, HIDDEN }
+    /** DELETED는 등록자가 지운 매물이며 모든 매물 API에서 없는 것으로 다룬다. */
+    enum Status { DRAFT, PUBLISHED, HIDDEN, DELETED }
     enum PropertyType { APARTMENT, VILLA, HOUSE, OFFICETEL }
     enum TransactionType { SALE, JEONSE, MONTHLY, SHORT_TERM }
     enum RoomStructure { OPEN_ONE_ROOM, SEPARATED_ONE_ROOM, DUPLEX, TWO_ROOM, THREE_PLUS_ROOM }

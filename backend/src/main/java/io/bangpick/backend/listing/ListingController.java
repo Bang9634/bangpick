@@ -5,6 +5,7 @@ import static org.springframework.http.HttpStatus.UNAUTHORIZED;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import io.bangpick.backend.auth.MemberPrincipal;
 import io.bangpick.backend.media.ListingMedia;
+import io.bangpick.backend.media.MediaTransfer;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -13,7 +14,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -46,13 +49,64 @@ class ListingController {
                     t.id().equals(publishedTourId));
         }
     }
+    record PhotoRequest(String contentType, Long sizeBytes) {}
+    record OrderRequest(List<UUID> photoIds) {}
+    /** 저장 키와 쓰기 권한 ID는 내보내지 않는다. transfer는 READY일 때만 있는 5분 읽기 URL이다. */
+    record OwnerPhoto(UUID photoId, ListingPhoto.Status status, String contentType, long sizeBytes, Integer position,
+                      Instant createdAt, MediaTransfer transfer) {
+        static OwnerPhoto of(ListingPhotos.PhotoView view) {
+            ListingPhoto p = view.photo();
+            return new OwnerPhoto(p.id(), p.status(), p.contentType(), p.sizeBytes(), p.position(), p.createdAt(),
+                    view.transfer());
+        }
+    }
     /** 관리자에게는 상태만 돌려준다. 관리자 응답에도 위치 정보를 넣지 않는다. */
     record AdminListing(UUID listingId, Listing.Status status) {}
 
     private final Listings listings;
+    private final ListingPhotos photos;
 
-    ListingController(Listings listings) {
+    ListingController(Listings listings, ListingPhotos photos) {
         this.listings = listings;
+        this.photos = photos;
+    }
+
+    @DeleteMapping("/listings/{listingId}")
+    ResponseEntity<Void> delete(@AuthenticationPrincipal MemberPrincipal principal, @PathVariable UUID listingId) {
+        photos.deleteListing(member(principal), listingId);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    @GetMapping("/listings/{listingId}/photos")
+    ResponseEntity<List<OwnerPhoto>> photos(@AuthenticationPrincipal MemberPrincipal principal,
+                                            @PathVariable UUID listingId) {
+        return noStore(photos.list(member(principal), listingId).stream().map(OwnerPhoto::of).toList());
+    }
+
+    @PostMapping("/listings/{listingId}/photos")
+    ResponseEntity<ListingPhotos.Started> startPhoto(@AuthenticationPrincipal MemberPrincipal principal,
+                                                     @PathVariable UUID listingId, @RequestBody PhotoRequest request) {
+        return noStore(photos.start(member(principal), listingId, request.contentType(), request.sizeBytes()));
+    }
+
+    @PostMapping("/listings/{listingId}/photos/{photoId}/complete")
+    ResponseEntity<OwnerPhoto> completePhoto(@AuthenticationPrincipal MemberPrincipal principal,
+                                             @PathVariable UUID listingId, @PathVariable UUID photoId) {
+        return noStore(OwnerPhoto.of(photos.complete(member(principal), listingId, photoId)));
+    }
+
+    @PutMapping("/listings/{listingId}/photos/order")
+    ResponseEntity<Void> reorderPhotos(@AuthenticationPrincipal MemberPrincipal principal,
+                                       @PathVariable UUID listingId, @RequestBody OrderRequest request) {
+        photos.reorder(member(principal), listingId, request.photoIds());
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    @DeleteMapping("/listings/{listingId}/photos/{photoId}")
+    ResponseEntity<Void> deletePhoto(@AuthenticationPrincipal MemberPrincipal principal,
+                                     @PathVariable UUID listingId, @PathVariable UUID photoId) {
+        photos.delete(member(principal), listingId, photoId);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     @PostMapping("/listings")

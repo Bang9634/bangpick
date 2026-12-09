@@ -5,6 +5,8 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 
 import com.oracle.bmc.objectstorage.ObjectStorageClient;
 import io.bangpick.backend.auth.TestSessions;
@@ -55,6 +57,7 @@ class ListingFlowTests {
     @AfterEach
     void resetStorageHook() {
         storage.afterGrant(() -> {});
+        storage.failDeletes(false);
     }
 
     @Test
@@ -372,6 +375,122 @@ class ListingFlowTests {
         jeonse.put("transactionType", "JEONSE");
         jeonse.put("monthlyRentWon", null);
         call(200, patch(path).with(csrf()), owner, jeonse);
+    }
+
+    @Test
+    void ownerUploadsOrdersAndDeletesPhotosAndVisitorsGetReadUrls() throws Exception {
+        var owner = session(member("USER"));
+        String listing = publishedListing(owner, 37.5, 127.0);
+        String photos = "/api/listings/" + listing + "/photos";
+        call(400, post(photos).with(csrf()), owner, Map.of("contentType", "image/png", "sizeBytes", 10));
+        call(400, post(photos).with(csrf()), owner, Map.of("contentType", "image/jpeg", "sizeBytes", 5 * 1024 * 1024 + 1));
+        String first = uploadPhoto(owner, listing, 100);
+        String second = uploadPhoto(owner, listing, 200);
+        // 올리지 않은 사진의 완료는 409이고 UPLOADING으로 남는다.
+        JsonNode pending = call(200, post(photos).with(csrf()), owner, Map.of("contentType", "image/webp", "sizeBytes", 50));
+        String pendingId = pending.path("photoId").asString();
+        call(409, post(photos + "/" + pendingId + "/complete").with(csrf()), owner);
+        // 크기가 다르면 409다.
+        JsonNode wrong = call(200, post(photos).with(csrf()), owner, Map.of("contentType", "image/jpeg", "sizeBytes", 70));
+        storage.put(wrong.path("transfer").path("url").asString(), 71);
+        call(409, post(photos + "/" + wrong.path("photoId").asString() + "/complete").with(csrf()), owner);
+
+        JsonNode list = call(200, get(photos), owner);
+        assertThat(list).extracting(node -> node.path("photoId").asString())
+                .startsWith(first, second);
+        assertThat(list.get(0).path("position").asInt()).isZero();
+        assertThat(list.get(2).path("status").asString()).isEqualTo("UPLOADING");
+        assertThat(list.get(2).path("position").isNull()).isTrue();
+        assertThat(list.get(2).path("transfer").isNull()).isTrue();
+        assertThat(list.get(0).has("objectKey")).isFalse();
+
+        call(400, put(photos + "/order").with(csrf()), owner, Map.of("photoIds", java.util.List.of(first)));
+        call(400, put(photos + "/order").with(csrf()), owner, Map.of("photoIds", java.util.List.of(first, first)));
+        call(204, put(photos + "/order").with(csrf()), owner, Map.of("photoIds", java.util.List.of(second, first)));
+
+        JsonNode visitor = call(200, get("/api/public/listings/" + listing), null);
+        assertThat(visitor.path("photos")).extracting(node -> node.path("photoId").asString())
+                .containsExactly(second, first);
+        assertThat(visitor.path("photos").get(0).path("transfer").path("method").asString()).isEqualTo("GET");
+
+        // 한도(10장)는 UPLOADING도 센다. 지금 4장이다.
+        for (int i = 0; i < 6; i++) call(200, post(photos).with(csrf()), owner, Map.of("contentType", "image/jpeg", "sizeBytes", 10));
+        call(409, post(photos).with(csrf()), owner, Map.of("contentType", "image/jpeg", "sizeBytes", 10));
+
+        // 객체 삭제가 실패하면 502이고 행은 남아 다시 지울 수 있다.
+        storage.failDeletes(true);
+        call(502, delete(photos + "/" + second).with(csrf()), owner);
+        storage.failDeletes(false);
+        call(204, delete(photos + "/" + second).with(csrf()), owner);
+        assertThat(storage.hasObject("photos/" + listing + "/" + second + ".jpg")).isFalse();
+        // UPLOADING 사진은 쓰기 권한도 함께 회수한다.
+        call(204, delete(photos + "/" + pendingId).with(csrf()), owner);
+        assertThat(storage.hasGrant("photos/" + listing + "/" + pendingId, "WRITE")).isFalse();
+        JsonNode after = call(200, get(photos), owner);
+        assertThat(after.get(0).path("photoId").asString()).isEqualTo(first);
+        assertThat(after.get(0).path("position").asInt()).isZero();
+    }
+
+    @Test
+    void visitorPhotoUrlsAreRevokedWhenTheListingIsHiddenDuringIssuance() throws Exception {
+        var owner = session(member("USER"));
+        String listing = publishedListing(owner, 37.5, 127.0);
+        uploadPhoto(owner, listing, 10);
+        uploadPhoto(owner, listing, 20);
+        // 등록자 완료 응답의 읽기 URL은 만료로 끝나므로, 방문자 요청 전후의 권한 수를 비교한다.
+        long before = storage.countGrants("photos/" + listing, "READ");
+        storage.afterGrant(() -> jdbc.update("UPDATE listings SET status = 'HIDDEN', published_tour_id = NULL WHERE id = ?",
+                listing));
+        call(404, get("/api/public/listings/" + listing), null);
+        assertThat(storage.countGrants("photos/" + listing, "READ")).isEqualTo(before);
+    }
+
+    @Test
+    void ownerDeletesOnlyDraftListingsAndDeletedListingsDisappear() throws Exception {
+        var owner = session(member("USER"));
+        String published = publishedListing(owner, 37.5, 127.0);
+        call(409, delete("/api/listings/" + published).with(csrf()), owner);
+
+        String listing = createListing(owner, "지울 매물");
+        String photo = uploadPhoto(owner, listing, 10);
+        String kept = uploadPhoto(owner, listing, 20);
+        // 사진 하나의 정리가 실패해도 삭제는 끝나고, 실패한 사진만 남는다.
+        storage.failDeletes(true);
+        call(204, delete("/api/listings/" + listing).with(csrf()), owner);
+        storage.failDeletes(false);
+        assertThat(jdbc.queryForObject("SELECT status FROM listings WHERE id = ?", String.class, listing)).isEqualTo("DELETED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM listing_photos WHERE listing_id = ?", Integer.class, listing))
+                .isEqualTo(2);
+        assertThat(storage.hasObject("photos/" + listing + "/" + photo + ".jpg")).isTrue();
+        assertThat(kept).isNotNull();
+
+        call(404, get("/api/listings/" + listing), owner);
+        call(404, delete("/api/listings/" + listing).with(csrf()), owner);
+        call(404, get("/api/listings/" + listing + "/photos"), owner);
+        call(404, post("/api/media/jobs").with(csrf()), owner,
+                Map.of("contentType", "video/mp4", "sizeBytes", 100, "listingId", listing));
+        JsonNode mine = call(200, get("/api/listings/mine"), owner);
+        assertThat(mine).extracting(node -> node.path("listingId").asString()).doesNotContain(listing);
+        var admin = session(member("ADMIN"));
+        call(404, post("/api/admin/listings/" + listing + "/hide").with(csrf()), admin);
+
+        // 정리가 성공하면 사진 행과 객체가 함께 지워진다.
+        String clean = createListing(owner, "깨끗이 지울 매물");
+        String cleanPhoto = uploadPhoto(owner, clean, 10);
+        call(204, delete("/api/listings/" + clean).with(csrf()), owner);
+        assertThat(storage.hasObject("photos/" + clean + "/" + cleanPhoto + ".jpg")).isFalse();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM listing_photos WHERE listing_id = ?", Integer.class, clean)).isZero();
+    }
+
+    private String uploadPhoto(MockHttpSession owner, String listing, long bytes) throws Exception {
+        String photos = "/api/listings/" + listing + "/photos";
+        JsonNode started = call(200, post(photos).with(csrf()), owner, Map.of("contentType", "image/jpeg", "sizeBytes", bytes));
+        storage.put(started.path("transfer").path("url").asString(), bytes);
+        String photoId = started.path("photoId").asString();
+        JsonNode ready = call(200, post(photos + "/" + photoId + "/complete").with(csrf()), owner);
+        assertThat(ready.path("status").asString()).isEqualTo("READY");
+        assertThat(storage.hasGrant("photos/" + listing + "/" + photoId, "WRITE")).isFalse();
+        return photoId;
     }
 
     @Test
