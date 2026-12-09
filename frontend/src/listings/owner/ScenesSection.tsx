@@ -3,7 +3,7 @@ import { Upload } from 'lucide-react'
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import {
-  confirmVideoUpload, MAX_SOURCE_BYTES, requestResultPreview, uploadSourceVideo, type Transfer,
+  confirmVideoUpload, MAX_SOURCE_BYTES, previewFiles, requestResultPreview, uploadSourceVideo, type SceneFiles,
 } from '@/media/api'
 import { TourOverlay } from '../TourOverlay'
 import type { ListingJob, OwnerListing, Tour } from './api'
@@ -108,10 +108,10 @@ function JobRow({ job, tour, listing, order, locked }: RowProps) {
   const review = useReviewTour(listing.listingId)
   const publish = usePublishListing(listing.listingId)
   const [confirmReject, setConfirmReject] = useState(false)
-  const [preview, setPreview] = useState<Transfer | null>(null)
+  const [preview, setPreview] = useState<SceneFiles | null>(null)
   const openPreview = useMutation({
     mutationFn: () => requestResultPreview(null, job.jobId),
-    onSuccess: setPreview,
+    onSuccess: result => setPreview(previewFiles(result)),
   })
   const confirmUpload = useMutation({
     mutationFn: () => confirmVideoUpload(null, job.jobId),
@@ -175,7 +175,7 @@ function JobRow({ job, tour, listing, order, locked }: RowProps) {
       )}
 
       {error && <p role="alert" className="text-caption text-destructive">{error.message}</p>}
-      {preview && <TourOverlay title={`${listing.title} · 영상 ${order} 결과`} transfer={preview} onClose={closePreview} />}
+      {preview && <TourOverlay title={`${listing.title} · 영상 ${order} 결과`} files={preview} onClose={closePreview} />}
     </li>
   )
 }

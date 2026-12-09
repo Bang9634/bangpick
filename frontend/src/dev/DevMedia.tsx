@@ -1,11 +1,11 @@
 import { lazy, Suspense, useState } from 'react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
-import { confirmVideoUpload, requestResultPreview, type Transfer, uploadSourceVideo } from '@/media/api'
+import { confirmVideoUpload, previewFiles, requestResultPreview, type SceneFiles, uploadSourceVideo } from '@/media/api'
 import { useMediaJob } from '@/media/useMediaJob'
 import { DEV_HOME } from './navigation'
 
-const ResultViewer = lazy(() => import('@/media/ResultViewer'))
+const TourViewer = lazy(() => import('@/viewer/TourViewer'))
 
 function messageOf(error: unknown) {
   return error instanceof Error ? error.message : '요청에 실패했습니다.'
@@ -18,7 +18,7 @@ export function DevMedia() {
   const [confirmed, setConfirmed] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
-  const [preview, setPreview] = useState<Transfer | null>(null)
+  const [preview, setPreview] = useState<SceneFiles | null>(null)
   // 빈 값이면 회원 세션, 값이 있으면 로그인을 끈 로컬 환경의 개발 토큰을 쓴다.
   const auth = token.trim() || null
   const job = useMediaJob(confirmed ? jobId : null, auth)
@@ -46,7 +46,7 @@ export function DevMedia() {
     setConfirmed(true)
   })
   const loadPreview = () => run('미리보기 URL 발급 중…', async () => {
-    setPreview(await requestResultPreview(auth, jobId!))
+    setPreview(previewFiles(await requestResultPreview(auth, jobId!)))
   })
 
   const status = job.data
@@ -96,7 +96,7 @@ export function DevMedia() {
       {error && <p role="alert">{error}</p>}
       {preview && (
         <Suspense fallback={<p>뷰어를 불러오는 중…</p>}>
-          <ResultViewer transfer={preview} />
+          <TourViewer key={preview.ply.url} ply={preview.ply} collision={preview.collision} ariaLabel="PLY 결과 미리보기" />
         </Suspense>
       )}
     </>

@@ -2,10 +2,10 @@ import { Component, lazy, Suspense, useEffect, useRef, type ReactNode } from 're
 import { createPortal } from 'react-dom'
 import { XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import type { Transfer } from '@/media/api'
+import type { SceneFiles } from '@/media/api'
 
 // Three.js·Spark는 무거우므로 둘러보기를 열 때만 내려받는다.
-const ResultViewer = lazy(() => import('@/media/ResultViewer'))
+const TourViewer = lazy(() => import('@/viewer/TourViewer'))
 
 /** 뷰어 묶음을 받지 못해도(오프라인, 배포 직후 옛 파일) 지도 화면 전체가 오류 화면으로 바뀌지 않게 한다. */
 class ViewerBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -21,9 +21,9 @@ class ViewerBoundary extends Component<{ children: ReactNode }, { failed: boolea
   }
 }
 
-type Props = { title: string; transfer: Transfer; onClose: () => void }
+type Props = { title: string; files: SceneFiles; onClose: () => void }
 
-export function TourOverlay({ title, transfer, onClose }: Props) {
+export function TourOverlay({ title, files, onClose }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
 
@@ -75,7 +75,7 @@ export function TourOverlay({ title, transfer, onClose }: Props) {
       <div className="min-h-0 flex-1">
         <ViewerBoundary>
           <Suspense fallback={<p className="grid h-full place-items-center text-caption text-muted-foreground">뷰어를 준비하는 중…</p>}>
-            <ResultViewer transfer={transfer} fill ariaLabel={`${title} 3D 장면`} />
+            <TourViewer key={files.ply.url} ply={files.ply} collision={files.collision} fill ariaLabel={`${title} 3D 장면`} />
           </Suspense>
         </ViewerBoundary>
       </div>
