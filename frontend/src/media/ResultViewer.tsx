@@ -53,7 +53,7 @@ export default function ResultViewer({ transfer, fill = false, ariaLabel = 'PLY 
           },
         }))
         const scene = new Scene()
-        scene.background = new Color('#17232c')
+        scene.background = new Color('#000000')
         const camera = new PerspectiveCamera(60, 1, 0.01, 1000)
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))
         host.appendChild(renderer.domElement)

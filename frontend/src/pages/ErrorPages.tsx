@@ -5,9 +5,9 @@ type MessageProps = { title: string; description: string }
 
 function PageMessage({ title, description }: MessageProps) {
   return (
-    <main className="mx-auto max-w-3xl px-6 py-[15vh]">
-      <h1 className="text-2xl font-bold">{title}</h1>
-      <p className="my-4 text-muted-foreground">{description}</p>
+    <main className="mx-auto max-w-[980px] px-6 py-24 text-center">
+      <h1 className="text-title">{title}</h1>
+      <p className="mt-4 mb-8 text-body text-muted-foreground">{description}</p>
       <Link className={buttonVariants({ variant: 'outline' })} to="/">홈으로</Link>
     </main>
   )
