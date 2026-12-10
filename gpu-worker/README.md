@@ -13,6 +13,8 @@ Windows에서는 `.venv\Scripts\python.exe -m pip install -e .`를 실행하고,
 
 Worker 실행 환경에 `BANGPICK_API_URL`과 `BANGPICK_MEDIA_WORKER_TOKEN`을 지정합니다. API 주소는 `/api`로 끝나야 하고, 같은 컴퓨터 또는 터널의 루프백 주소만 HTTP를 허용합니다. 예를 들어 맥에서 백엔드를 켜고 윈도우에서 보호된 터널을 통해 맥의 8080으로 연결하면 Worker 주소는 터널의 로컬 포트가 됩니다. 원격 API 주소를 직접 사용하려면 HTTPS가 필요합니다.
 
+Worker는 백엔드 요청에 `User-Agent: bangpick-worker`를 사용합니다. 공개 배포에서 Python `urllib`의 기본 User-Agent로 보낸 요청이 백엔드에 도달하기 전에 `403`으로 차단되는 것을 확인했습니다. 별도 연결 확인 스크립트가 Python `urllib`로 백엔드를 직접 호출한다면 같은 헤더를 설정합니다.
+
 [영상 업로드 API](../contracts/README.md#영상ply-전송)가 반환한 작업 UUID를 직접 지정하거나, `download-next`로 실행 가능한 대기 작업을 하나 가져옵니다. 결과 업로드에는 선택된 작업 UUID와 같은 작업 폴더를 사용합니다.
 
 ```sh
