@@ -62,6 +62,63 @@ COLMAP이 선택한 모델에 등록한 이미지가 100장 미만이거나 전�
 
 전처리·COLMAP·학습·내보내기에서 구분한 오류가 발생하면 출력 PLY와 같은 폴더에 `failure.json`의 `code`를 기록하고 종료 코드 1로 끝납니다. 등록 기준 미달일 때만 `matching`, `registeredImages`, `totalImages`를 추가합니다. `process-next`는 검사한 내용을 `processing-failed`로 보고하고 업로드·완료 보고를 진행하지 않습니다. 실패 파일이 없거나 형식이 잘못되면 상세 코드 없이 일반 처리 실패로 보고합니다. 허용 코드와 요청 조건은 [처리 실패 보고 계약](../contracts/README.md#처리-실패-보고)을 따릅니다.
 
+### 충돌 메시 생성 함수
+
+`src/bangpick_worker/collision_mesh.py`의 `generate_collision_mesh()`는 학습된 3DGS PLY를 SplatTransform으로 복셀화하고, 충돌 판정용 삼각형 메시를 생성합니다. 반환값은 `<output_dir>/room.collision.glb`의 `Path`입니다. 현재 독립 함수로 작성했으며 `build-3d-scene` 호출·실패 보고·OCI 업로드 연결은 후속 작업입니다.
+
+#### 실행 환경과 입력
+
+- Node.js와 `@playcanvas/splat-transform`이 필요합니다. `splat_transform_script`에는 설치된 패키지의 `bin/cli.mjs` 경로를 전달합니다. `node_executable`은 PATH의 실행 파일 이름 또는 절대 경로입니다.
+- 별도 로컬 충돌 실험에는 Node.js 24.14.1과 SplatTransform 3.13.1을 사용했습니다. 새 Python 함수의 실제 실행 및 Linux GPU 환경 검증은 아직 진행하지 않았습니다.
+- 입력은 가우시안 속성이 포함된 3DGS PLY입니다. 함수는 파일 존재 여부와 첫 줄 `ply`를 확인합니다. 가우시안 속성과 데이터 크기 검증은 학습 단계의 검사와 SplatTransform 처리에 의존합니다.
+- 출력 폴더는 아직 존재하지 않는 경로를 전달합니다. 기존 폴더가 있으면 `COLLISION_OUTPUT_EXISTS`로 중단합니다.
+
+```python
+from pathlib import Path
+
+from bangpick_worker.collision_mesh import generate_collision_mesh
+
+collision_glb = generate_collision_mesh(
+    ply_path=Path("/work/job/attempt/room.ply"),
+    output_dir=Path("/work/job/attempt/collision"),
+    splat_transform_script=Path(
+        "/opt/splat-transform/node_modules/@playcanvas/splat-transform/bin/cli.mjs"
+    ),
+)
+```
+
+경로는 배치 예시이며 실제 설치 위치와 작업 폴더에 맞춰 전달합니다.
+
+#### 설정값
+
+| 인자 | 기본값 | 역할과 적용 조건 |
+| --- | --- | --- |
+| `node_executable` | `node` | Node.js 실행 파일 이름 또는 절대 경로 |
+| `voxel_size` | `0.05` | 복셀 한 칸의 크기. 모델 좌표 단위이며 실측 스케일 보정 전에는 미터로 해석하지 않음. 유한한 양수 필요 |
+| `min_opacity` | `0.2` | 실제 불투명도가 이 값보다 높은 가우시안만 생성에 사용. 0 이상 1 미만 필요 |
+| `timeout_seconds` | `300`초 | SplatTransform 명령 실행 제한. 유한한 양수 필요 |
+
+복셀 크기와 불투명도는 기존 로컬 충돌 실험의 비교 설정을 초기값으로 사용합니다. 300초는 입력 규모별 측정 전의 초기 상한입니다. 세 값 모두 모델별 품질과 배포 환경을 검증해 조정해야 합니다. 메시 생성 방식은 `--collision-mesh smooth`입니다.
+
+#### 생성·정리와 결과 검사
+
+출력 폴더의 상위 경로에 임시 작업 폴더를 만들어 `room.voxel.json`, 복셀 바이너리와 `room.collision.glb`를 생성합니다. 성공하면 검증한 GLB만 새 출력 폴더로 옮기며, 종료 시 복셀 중간 파일과 임시 폴더를 정리합니다. 실행 로그도 임시 파일로 받아 메모리에 계속 쌓이지 않도록 처리합니다. 명령 실패 시 로그 끝부분을 오류 설명에 포함합니다.
+
+GLB에는 파일 종류·버전·전체 크기를 담은 헤더, 메시 구성과 바이너리 위치를 설명하는 JSON 청크, 실제 좌표·인덱스를 담은 바이너리 청크가 포함됩니다. JSON은 GLB 내부에 저장되므로 별도 JSON 파일을 준비할 필요가 없습니다.
+
+`_validate_collision_glb()`는 헤더와 파일 크기, 청크 길이, 내장 버퍼의 크기, 삼각형 메시와 좌표·인덱스 accessor의 기본 형식 및 개수를 확인합니다. 모든 accessor의 바이너리 범위를 검사하는 완전한 glTF 검증기는 아닙니다. 실제 벽 위치와 통로 품질은 시작점·벽·가구·문·바닥을 뷰어에서 별도로 확인해야 합니다.
+
+| 오류 코드 | 상황 |
+| --- | --- |
+| `INVALID_COLLISION_SETTINGS` | 복셀 크기·불투명도·시간 설정이 허용 범위를 벗어남 |
+| `COLLISION_PLY_NOT_FOUND`, `INVALID_COLLISION_PLY` | 입력 파일 누락 또는 PLY 첫 줄 검사 실패 |
+| `COLLISION_OUTPUT_EXISTS` | 출력 폴더가 이미 존재함 |
+| `SPLAT_TRANSFORM_NOT_FOUND`, `NODE_NOT_FOUND` | 외부 도구 경로 또는 실행 파일 확인 실패 |
+| `COLLISION_MESH_TIMEOUT`, `COLLISION_MESH_COMMAND_FAILED` | 외부 명령 시간 초과 또는 비정상 종료 |
+| `COLLISION_GLB_NOT_FOUND`, `INVALID_COLLISION_GLB` | 결과 누락 또는 GLB 기본 구조 검사 실패 |
+
+PLY에 남은 노이즈는 충돌 메시에도 포함될 수 있습니다. 현재 함수는 불투명도 필터를 적용하며, 군집 제거·통로 보정·자동 시작점 생성은 포함하지 않습니다.
+
 ### 움직임 기반 동적 프레임 추출
 
 `extract_frames()`는 고정 시간 간격 대신 연속 원본 프레임의 움직임을 누적해 사진을 선택합니다. 움직임이 큰 구간에는 더 많은 사진을 배분하고, 반복되는 구간에서는 선택 간격을 늘립니다. Farneback 광학 흐름의 픽셀 변위 크기 중앙값을 사용하며, 실제 이동 거리나 시차를 측정하는 기능은 아닙니다. 카메라 회전이나 물체 움직임도 값에 영향을 줍니다.
