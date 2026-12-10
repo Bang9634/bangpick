@@ -57,7 +57,7 @@ apt-get install -y --no-install-recommends \
     build-essential cmake curl git libx264-dev nasm ninja-build xz-utils \
     libboost-graph-dev libboost-program-options-dev libboost-system-dev \
     libcgal-dev libceres-dev libeigen3-dev libflann-dev libfreeimage-dev \
-    libglew-dev libgoogle-glog-dev liblz4-dev libmetis-dev libsqlite3-dev
+    libglew-dev libgoogle-glog-dev liblz4-dev libmetis-dev libsqlite3-dev libusb-1.0-0
 
 ffmpeg_work_dir=${BANGPICK_FFMPEG_BUILD_DIR:-$runtime_dir}
 mkdir -p -- "$ffmpeg_work_dir"
