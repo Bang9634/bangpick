@@ -1,0 +1,27 @@
+services:
+  db:
+    ports: !reset []
+    restart: unless-stopped
+
+  backend:
+    ports: !reset []
+    restart: unless-stopped
+    environment:
+      BANGPICK_MEDIA_ENABLED: ${BANGPICK_MEDIA_ENABLED:-false}
+      BANGPICK_MEDIA_WORKER_TOKEN: ${BANGPICK_MEDIA_WORKER_TOKEN:-}
+      BANGPICK_MEDIA_RECOVERY_TOKEN: ${BANGPICK_MEDIA_RECOVERY_TOKEN:-}
+      OCI_NAMESPACE: ${OCI_NAMESPACE:-}
+      OCI_BUCKET: ${OCI_BUCKET:-}
+      OCI_REGION: ${OCI_REGION:-}
+      OCI_CONFIG_FILE: /run/bangpick/oci/config
+      OCI_CONFIG_PROFILE: ${OCI_CONFIG_PROFILE:-DEFAULT}
+    volumes:
+      - type: bind
+        source: ${BANGPICK_OCI_HOST_DIR:-./.oci}
+        target: /run/bangpick/oci
+        read_only: true
+        bind:
+          create_host_path: false
+
+  frontend:
+    restart: unless-stopped
