@@ -115,6 +115,7 @@ class MatchingDefaultTests(unittest.TestCase):
                     patch.object(sys, "argv", arguments),
                     patch.dict(os.environ, environment),
                     patch.object(cli, "resolve_collision_tools", return_value=(Path("collision-cli.mjs"), "node")),
+                    patch.object(cli, "check_scene_metadata_environment"),
                     patch.object(cli, "generate_collision_mesh") as collision,
                     patch.object(cli, "build_3d_scene") as build,
                     patch.object(cli, "Transfers") as transfers,

@@ -25,6 +25,17 @@ from bangpick_worker.supervisor import local_processing_slot
 from bangpick_worker.transfers import TransferError
 
 
+def write_fake_metadata_modules(root: Path) -> Path:
+    """메타데이터 사전 검사가 찾는 yaml·Nerfstudio 모듈의 빈 대체본을 만든다."""
+    modules = root / "fake-metadata-modules"
+    (modules / "nerfstudio" / "engine").mkdir(parents=True)
+    (modules / "yaml.py").write_text("", encoding="utf-8")
+    (modules / "nerfstudio" / "__init__.py").write_text("", encoding="utf-8")
+    (modules / "nerfstudio" / "engine" / "__init__.py").write_text("", encoding="utf-8")
+    (modules / "nerfstudio" / "engine" / "trainer.py").write_text("class TrainerConfig:\n    pass\n", encoding="utf-8")
+    return modules
+
+
 class Backend:
     def __init__(self, *, matching: str | None = None):
         self.matching = matching
@@ -197,6 +208,9 @@ class ProcessNextTests(unittest.TestCase):
             environment.update({
                 "BANGPICK_SPLAT_TRANSFORM_SCRIPT": str(script),
                 "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""),
+                "PYTHONPATH": os.pathsep.join([str(source_dir), str(write_fake_metadata_modules(work_dir))]),
+                # 셸에 전용 Python이 설정돼 있어도 기본 단일 환경 경로를 검사함.
+                "BANGPICK_SCENE_METADATA_PYTHON": "",
             })
             node = work_dir / ("node.exe" if os.name == "nt" else "node")
             shutil.copyfile(sys.executable, node)

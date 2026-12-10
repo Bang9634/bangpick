@@ -8,6 +8,7 @@ import os
 import json
 from pathlib import Path
 import re
+import shutil
 import signal
 import sys
 from tempfile import NamedTemporaryFile
@@ -16,7 +17,7 @@ from uuid import UUID
 
 from .transfers import CHUNK_SIZE, PermanentTransferError, TransferError, Transfers
 from .supervisor import ProcessStartError, local_processing_slot, renew_lease, supervise, supervise_in_slot
-from .scene_metadata import SceneMetadataError
+from .scene_metadata import SceneMetadataError, check_scene_metadata_environment, metadata_python
 from .preprocess import PreprocessError, extract_fixed_frames, extract_frames
 from .colmap_poses import ColmapError, InsufficientRegisteredImagesError ,estimate_camera_poses
 from .train_3dgs import TrainingError, train_3dgs
@@ -632,6 +633,8 @@ def main() -> None:
                                              code="SPLAT_TRANSFORM_NOT_FOUND")
 
                 script_path, node_executable = resolve_collision_tools(Path(script))
+                # 프레임 추출·COLMAP·학습 전에 메타데이터를 만들 인터프리터를 확인함.
+                check_scene_metadata_environment()
                 output_path = Path(output_ply)
 
                 if not settings:
@@ -659,8 +662,12 @@ def main() -> None:
                 parser.exit(1, f"{error}\n")
             return
         
+        if args.action in {"process-next", "work-loop"}:
+            check_builtin_processor_environment(args.processor)
         run(args, Transfers(os.getenv("BANGPICK_API_URL", ""), os.getenv("BANGPICK_MEDIA_WORKER_TOKEN", "")))
         
+    except SceneMetadataError as error:
+        parser.exit(1, f"Scene metadata environment check failed before claiming a job: {error}\n")
     except TerminationRequested:
         parser.exit(143, "Worker terminated\n")
     except ExperimentConfigError as error:
@@ -673,6 +680,27 @@ def main() -> None:
         parser.exit(1, "File access or transfer failed; check the work directory and connection\n")
     except KeyboardInterrupt:
         parser.exit(130, "Processing interrupted\n")
+
+
+def check_builtin_processor_environment(processor: list[str]) -> None:
+    """작업을 점유하기 전에 기본 처리 명령이 쓸 메타데이터 환경을 확인함.
+
+    전용 Python을 지정했으면 항상 검사함. 지정하지 않았으면 처리 명령이 이 Worker와 같은
+    Python일 때만 현재 프로세스에서 검사하고, 다른 Python이면 build-3d-scene의 학습 전 검사에 맡김.
+    """
+    if "build-3d-scene" not in processor:
+        return
+    if metadata_python() is None and not _same_python(processor[0]):
+        return
+    check_scene_metadata_environment()
+
+
+def _same_python(executable: str) -> bool:
+    # venv의 python은 기본 Python으로 연결된 경우가 있어 링크를 따라가지 않고 경로로 비교함.
+    located = shutil.which(executable) or executable
+    def normalized(path):
+        return os.path.normcase(os.path.abspath(path))
+    return normalized(located) == normalized(sys.executable)
 
 
 def _run_experiment_scene(args, settings, managed, input_video, output_ply):

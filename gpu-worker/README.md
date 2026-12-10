@@ -133,7 +133,7 @@ PLY에 남은 노이즈는 충돌 메시에도 포함될 수 있습니다. 현�
 | `startCamera` | 학습에 사용한 카메라 순서의 중앙 부근에서 수평 시선을 정할 수 있는 카메라를 선택. 위치·정면 방향·원본 이미지 이름 기록. 충돌 없는 시작점이나 최적 시점을 보장하지 않음 |
 | `floor` | PLY의 가우시안 중심으로 RANSAC 후보를 찾고 인라이어에 SVD로 평면을 다시 맞춤. 충분한 지지점이 없으면 `null`로 저장하고 계속 진행 |
 
-바닥 추정에는 `plyfile>=1.0,<2`가 필요하며 Worker 패키지 의존성으로 설치됩니다. PLY의 opacity 로짓을 실제 불투명도 기준으로 비교해 0.2 초과만 사용하고, 축별 양끝 0.5%와 높이 기준 상위 65%를 제외합니다. 장면 범위 대각선의 0.004배를 거리 허용치로 사용하며, 그 두 배 크기의 복셀에 점이 3개 이상 있는 후보를 남깁니다. 원본 PLY를 삭제하거나 변형하는 처리는 아닙니다.
+바닥 추정에는 `plyfile>=1.0,<2`가 필요하며 Worker 패키지 의존성으로 설치됩니다. 아래 전용 Python을 쓰면 그 환경에도 `plyfile`이 있어야 합니다. PLY의 opacity 로짓을 실제 불투명도 기준으로 비교해 0.2 초과만 사용하고, 축별 양끝 0.5%와 높이 기준 상위 65%를 제외합니다. 장면 범위 대각선의 0.004배를 거리 허용치로 사용하며, 그 두 배 크기의 복셀에 점이 3개 이상 있는 후보를 남깁니다. 원본 PLY를 삭제하거나 변형하는 처리는 아닙니다.
 
 | 추정 설정 | 현재 값과 의미 |
 | --- | --- |
@@ -144,6 +144,33 @@ PLY에 남은 노이즈는 충돌 메시에도 포함될 수 있습니다. 현�
 | 카메라 위치 조건 | 촬영 카메라의 90% 이상이 후보 평면보다 거리 허용치 이상 위에 있어야 함 |
 
 이 값들은 초기 추정 설정이며 여러 방에서 정확성을 검증한 품질 기준이 아닙니다. 낮은 가구나 재구성 왜곡을 바닥으로 잘못 판단할 수 있습니다. `Floor estimation: ...s` 로그로 소요 시간을 남기며, 대표 PLY와 다른 장면에서 기울기·시각적 정렬·실패 시 대체 동작을 최종 검증해야 합니다. 라이브러리 누락·잘못된 PLY 등 실행 오류는 `SCENE_METADATA_FAILED`로 전달하고, 바닥 후보를 찾지 못한 경우의 `floor: null`과 구분합니다.
+
+#### 메타데이터 전용 Python (선택)
+
+메타데이터 생성은 학습 설정(`config.yml`)을 읽기 위해 `yaml`과 `nerfstudio.engine.trainer.TrainerConfig`, 바닥 추정을 위해 `numpy`·`plyfile`을 불러옵니다. 기본값은 Worker와 같은 Python에서 생성하므로 Runpod·Linux처럼 한 환경에 Worker와 Nerfstudio를 함께 설치했다면 설정할 것이 없습니다.
+
+Worker(Python 3.11 이상)와 Nerfstudio를 서로 다른 Python 환경에 두고 PATH로 `ns-train`·`ns-export`만 연결했다면, `BANGPICK_SCENE_METADATA_PYTHON`에 Nerfstudio 환경의 Python 실행 파일 **절대 경로**를 지정합니다. 이 값이 있으면 메타데이터 생성만 그 Python의 하위 프로세스로 실행하고, 큐·다운로드·전처리·COLMAP·업로드는 기존 Worker Python에 그대로 둡니다.
+
+- 하위 프로세스는 Worker 패키지를 설치하지 않고 패키지 폴더의 `scene_metadata.py`·`floor_plane.py`·`json_files.py`만 불러옵니다. 이 세 파일은 Python 3.10에서도 동작하도록 유지하며, 테스트가 불러온 모듈 목록과 3.10 문법을 확인합니다. `python -I -X utf8`로 실행해 `PYTHONPATH`·사용자 site-packages·현재 폴더를 섞지 않고, Windows 코드페이지와 관계없이 UTF-8로 로그를 받습니다.
+- 이번 학습의 `config.yml`, 검증한 PLY, `room.meta.json` 출력 경로를 인자 리스트로 넘기므로 경로에 공백이 있어도 됩니다. 카메라 방향·시작 위치·바닥 계산은 기본 경로와 같은 함수를 사용하고 결과 위치·형식도 같습니다.
+- `BANGPICK_MEDIA_WORKER_TOKEN`은 하위 프로세스 환경에서 제거합니다. 생성은 30분, 환경 검사는 5분 제한입니다. 시간 초과·중단 시 처리 명령과 같은 방식(Linux 프로세스 그룹, Windows `taskkill /T /F`)으로 프로세스 트리를 종료합니다. Windows venv의 `python.exe`는 실제 인터프리터를 자식으로 띄우는 런처라 직접 자식만 종료하면 남을 수 있기 때문입니다. 실패·시간 초과·형식이 맞지 않는 결과는 `SCENE_METADATA_FAILED`로 보고하고 남은 출력 파일을 지웁니다.
+
+| 시점 | 검사 |
+| --- | --- |
+| `process-next`·`work-loop` 시작(작업 점유 전) | 처리 명령에 `build-3d-scene`이 있으면 검사합니다. 전용 Python을 지정했으면 그 Python에서, 지정하지 않았으면 처리 명령이 Worker와 같은 Python 경로일 때만 현재 Python에서 확인합니다. 검사는 짧은 하위 프로세스에서 실행해 Worker 프로세스에 torch·Nerfstudio를 상주시키지 않습니다. 실패하면 작업을 점유하지 않고 종료 코드 1로 끝납니다 |
+| `build-3d-scene` 시작(프레임 추출 전) | 실제 사용할 인터프리터에서 위 모듈과 메타데이터 진입점을 불러옵니다. 실패하면 `failure.json`에 `SCENE_METADATA_FAILED`를 남기고 학습 전에 중단합니다 |
+
+전용 Python을 지정했는데 경로가 상대 경로이거나 없거나 의존성이 빠졌으면, 실패한 인터프리터 경로와 불러오지 못한 모듈 이름을 메시지에 담고 다른 Python으로 자동 전환하지 않습니다. 경로가 맞는지는 Nerfstudio 환경에서 직접 확인할 수 있습니다.
+
+```bat
+REM Windows 예시: Worker는 gpu-worker\.venv(Python 3.11), Nerfstudio는 별도 환경
+set "PATH=C:\path\to\nerfstudio-env\Scripts;%PATH%"
+set "BANGPICK_SCENE_METADATA_PYTHON=C:\path\to\nerfstudio-env\Scripts\python.exe"
+"%BANGPICK_SCENE_METADATA_PYTHON%" -I -X utf8 -c "import numpy, yaml, plyfile; from nerfstudio.engine.trainer import TrainerConfig; print('ok')"
+.venv\Scripts\python.exe -m bangpick_worker work-loop --work-dir ..\outputs\worker -- "%CD%\.venv\Scripts\python.exe" -m bangpick_worker build-3d-scene --matching {matching}
+```
+
+conda 환경이면 Python이 `Scripts` 아래가 아니라 환경 폴더 바로 아래(`python.exe`)에 있습니다. 실제 Nerfstudio 환경에서 확인하려면 `BANGPICK_TEST_METADATA_PYTHON`에 같은 경로를 지정하고 `gpu-worker/`에서 `.venv\Scripts\python.exe -m unittest discover -s tests -p test_scene_metadata_python.py -v`를 실행합니다(지정하지 않으면 해당 테스트는 건너뜁니다).
 
 현재는 PLY 검증 → 카메라 설정·바닥 추정·JSON 저장 → 충돌 GLB 생성을 순차 실행합니다. 메타데이터와 충돌 메시의 병렬 생성은 후처리 시간이 병목으로 확인될 때 검토할 후속 보완입니다. 프론트의 바닥 정렬 적용과 top-down 좌표 이미지 생성은 이 기능에 포함하지 않습니다.
 
