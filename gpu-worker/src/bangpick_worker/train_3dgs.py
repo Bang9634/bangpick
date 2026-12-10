@@ -1,9 +1,13 @@
 """3DGS로 학습 후 PLY로 내보냄"""
 
+from contextlib import nullcontext
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory, TemporaryFile
+
+from .experiment import observe
 
 
 class TrainingError(Exception):
@@ -19,28 +23,65 @@ class TrainingError(Exception):
         self.code = code
 
 # Nerfstudio 명령 실행과 로그 처리
-def _run_nerfstudio(command: list[str], stage: str, *, timeout_seconds: float) -> None:
+def _run_nerfstudio(command: list[str], stage: str, *, timeout_seconds: float, experiment=None) -> str:
 
     if timeout_seconds <= 0:
         raise TrainingError("Nerfstudio 실행 제한 시간은 양수여야 합니다", code="INVALID_NERFSTUDIO_SETTINGS")
 
-    stage_codes = { "학습": "TRAINING", "PLY 내보내기": "EXPORT",}
+    help_query = stage == "CLI 도움말"
+    stage_codes = {"학습": "TRAINING", "PLY 내보내기": "EXPORT"}
     stage_code = stage_codes.get(stage, "NERFSTUDIO")
 
-    with TemporaryFile() as log:
+    with (nullcontext() if experiment else TemporaryFile()) as log:
         try:
-            subprocess.run(command, check=True, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, timeout=timeout_seconds)
+            if experiment:
+                name = "training_help" if help_query else stage_code.lower()
+                result = experiment.command(name, command, timeout=timeout_seconds)
+                return result.stdout.decode("utf-8", errors="replace")
+            if help_query:
+                completed = subprocess.run(command, check=True, stdin=subprocess.DEVNULL,
+                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                           timeout=timeout_seconds)
+                return completed.stdout.decode("utf-8", errors="replace")
+            subprocess.run(command, check=True, stdin=subprocess.DEVNULL, stdout=log,
+                           stderr=subprocess.STDOUT, timeout=timeout_seconds)
 
         except FileNotFoundError:
             raise TrainingError(f"Nerfstudio {stage} 실행파일을 실행할 수 없습니다", code="NERFSTUDIO_NOT_FOUND") from None
         except subprocess.TimeoutExpired:
             raise TrainingError(f"Nerfstudio {stage} 실행 시간 초과 (제한 {timeout_seconds:.1f}초)", code=f"{stage_code}_TIMEOUT") from None
         except subprocess.CalledProcessError as error:
-            size = log.tell()
-            log.seek(max(0, size - 8192))
-            lines = log.read().decode("utf-8", errors="replace").strip().splitlines()
+            output = _log_text(log, tail=True) if log else (error.output or b"").decode("utf-8", errors="replace")
+            lines = output.strip().splitlines()
             detail = "\n".join(lines[-15:])
             raise TrainingError(f"Nerfstudio {stage} 실패" f"(종료 코드 {error.returncode})\n{detail}", code=f"{stage_code}_FAILED") from None
+    return ""
+
+
+def _log_text(log, *, tail=False):
+    log.seek(max(0, log.tell() - 8192) if tail else 0)
+    return log.read().decode("utf-8", errors="replace")
+
+
+def _prepare_downscaled_images(images_dir, factor, experiment):
+    downscaled = images_dir.with_name(f"{images_dir.name}_{factor}")
+    downscaled.mkdir()
+    command = [
+        "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-xerror", "-noautorotate",
+        "-start_number", "1", "-i", str(images_dir / "frame_%06d.jpg"),
+        "-vf", f"scale=trunc(iw/{factor}):trunc(ih/{factor})", "-q:v", "2",
+        str(downscaled / "frame_%06d.jpg"),
+    ]
+    try:
+        if experiment:
+            experiment.command("training_downscale", command, timeout=1800)
+        else:
+            subprocess.run(command, check=True, timeout=1800)
+    except (OSError, subprocess.SubprocessError):
+        raise TrainingError("Could not prepare the configured training image sizes",
+                            code="INVALID_TRAINING_SETTINGS") from None
+    if {path.name for path in images_dir.glob("*.jpg")} != {path.name for path in downscaled.glob("*.jpg")}:
+        raise TrainingError("Downscaled training image set is incomplete", code="INVALID_TRAINING_SETTINGS")
 
 # 내보낸 PLY가 가우시안 속성을 갖고 있는지 확인
 def _validate_gaussian_ply(path: Path) -> None:
@@ -76,6 +117,9 @@ def train_3dgs(
     output_dir: Path,
     *,
     max_iterations: int = 20_000,
+    settings=None,
+    experiment=None,
+    preserve: bool = False,
 ) -> Path:
     """선택한 COLMAP 모델로 Splatfacto를 학습하고 room.ply 경로를 반환"""
     if max_iterations <= 0:
@@ -102,11 +146,36 @@ def train_3dgs(
     colmap_model_dir = colmap_model_dir.resolve()
 
     # 학습 설정과 체크포인트는 내보내기까지 사용하고, 검증한 PLY만 최종 위치에 옮김.
-    with TemporaryDirectory(prefix=".3dgs-", dir=output_dir.parent) as temporary:
-        work_dir = Path(temporary).resolve()
-        runs_dir = work_dir / "runs"
+    workspace = nullcontext() if preserve else TemporaryDirectory(prefix=".3dgs-", dir=output_dir.parent)
+    with workspace as temporary:
+        work_dir = output_dir.parent / "training" if preserve else Path(temporary).resolve()
+        runs_dir = work_dir if preserve else work_dir / "runs"
         run_dir = runs_dir / "scene" / "splatfacto" / "train"
-        export_dir = work_dir / "export"
+        export_dir = output_dir if preserve else work_dir / "export"
+        command_options = {"experiment": experiment} if experiment else {}
+        overrides = settings.training_options() if settings else {}
+        downscale = settings.downscale_factor if settings else 1
+        if overrides or preserve:
+            try:
+                help_text = _run_nerfstudio([trainer, "splatfacto", "--help"], "CLI 도움말",
+                                            timeout_seconds=60, **command_options)
+            except TrainingError:
+                if overrides:
+                    raise
+                help_text = ""
+            available = set(re.findall(r"--[\w.\-]+", help_text))
+            if overrides.keys() - available:
+                raise TrainingError("Installed Nerfstudio does not support the selected training settings",
+                                    code="INVALID_TRAINING_SETTINGS")
+            if preserve:
+                retention = {"--steps-per-save": 5000, "--save-only-latest-checkpoint": False}
+                if retention.keys() <= available:
+                    overrides.update(retention)
+                else:
+                    experiment.event("artifact_storage", "incomplete", reason="checkpoint_retention_unavailable")
+        if downscale > 1:
+            _prepare_downscaled_images(images_dir, downscale, experiment)
+        training_options = [argument for flag, value in overrides.items() for argument in (flag, str(value))]
 
         _run_nerfstudio(
             [
@@ -117,13 +186,15 @@ def train_3dgs(
                 "--timestamp", "train",
                 "--max-num-iterations", str(max_iterations),
                 "--vis", "tensorboard",
+                *training_options,
                 "colmap",
                 "--images-path", str(images_dir),
                 "--colmap-path", str(colmap_model_dir),
-                "--downscale-factor", "1",
+                "--downscale-factor", str(downscale),
             ],
             "학습",
             timeout_seconds=3600,
+            **command_options,
         )
 
         config = run_dir / "config.yml"
@@ -134,6 +205,8 @@ def train_3dgs(
             (run_dir / "nerfstudio_models").glob("step-*.ckpt")
         ):
             raise TrainingError("이번 학습의 체크포인트가 없습니다", code="TRAINING_CHECKPOINT_NOT_FOUND")
+        if preserve and not (run_dir / "nerfstudio_models" / f"step-{max_iterations - 1:09d}.ckpt").is_file():
+            experiment.event("artifact_storage", "incomplete", reason="final_checkpoint_missing")
         _run_nerfstudio(
             [
                 exporter, "gaussian-splat",
@@ -143,8 +216,11 @@ def train_3dgs(
             ],
             "PLY 내보내기",
             timeout_seconds=1800,
+            **command_options,
         )
-        _validate_gaussian_ply(export_dir / "room.ply")
-        export_dir.rename(output_dir)
+        with observe(experiment, "gaussian_ply_validation"):
+            _validate_gaussian_ply(export_dir / "room.ply")
+        if not preserve:
+            export_dir.rename(output_dir)
 
     return output_dir / "room.ply"

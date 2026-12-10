@@ -9,7 +9,7 @@ export type JobErrorCode =
   | 'INPUT_DOWNLOAD_FAILED' | 'PROCESSING_FAILED' | 'INSUFFICIENT_REGISTERED_IMAGES' | 'LEASE_EXPIRED'
 /** GET /api/media/jobs/{jobId} 응답. 다른 응답은 Job 형식만 반환한다. */
 export type JobDetail = Job & {
-  errorCode: JobErrorCode | null
+  errorCode: string | null
   attemptCount: number
   retryAvailableAt: string | null
 }

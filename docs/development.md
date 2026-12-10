@@ -6,7 +6,7 @@
 | --- | --- |
 | 프론트엔드 | React Router 라우팅과 TanStack Query 기반 요청 계층, Tailwind CSS·shadcn/ui 설정, 개발 서버 전용 MSW API mock, Google 로그인·로그아웃 조작, 영상 전송·작업 조회 함수와 상태 조회 훅, Spark·Three.js 기반 1인칭 3D 투어 뷰어(PLY와 선택 충돌 GLB, Nerfstudio z축 위 보정과 PLY 원점 시작, 끌어서 둘러보기·시야각 확대·WASD·Q/E 높이·가상 조이패드, 충돌 시 벽 앞 정지), DESIGN.md 기반 디자인 토큰과 공통 내비게이션, 소개 화면(`/`), 카카오맵 기반 방문자 지도(`/map`: 공개 매물 마커·클러스터, 매물 정보, 전체 화면 3D 투어)와 공유용 매물 상세(`/listings/:listingId`: 사진 갤러리·가격·상세 항목), 등록자 화면(`/my/listings`: 매물 등록·거래 유형과 상세 항목 입력·위치 선택·사진 업로드·순서 변경·삭제·영상 업로드·처리 상태·3D 결과 승인·반려·공개·매물 삭제·관리자 숨김 사유 확인), 관리자 매물 관리(`/admin/listings`: 공개·숨김 매물 목록, 사유를 적어 숨기기, 숨김 풀기) |
 | 백엔드 | 회원 세션·관리자 접근 제어, 회원별 영상·PLY 접근, 작업 상태와 결과 키 관리, 대기 작업 선택·점유, 만료 작업 수동 복구 API, COLMAP 등록 기준 미달 실패 보고 검증, 매물 등록·투어 버전 검수·공개와 방문자 조회 API(로그인 활성 시), 매물 거래 유형·상세 항목(V8), 매물 사진 업로드·순서 변경·삭제와 매물 삭제 표시(V9), 투어 결과의 선택 충돌 GLB 업로드·읽기 URL(V10), 관리자 매물 목록과 숨김 사유·처리 기록(V11). 원본 영상 보관 기간 정리와, 매물 삭제 때 정리하지 못한 사진·원본 영상·PLY의 후속 정리는 미구현 |
-| GPU Worker | 대기 작업의 단건·반복 처리, 지정 작업 수동 전송, 로컬 처리 명령 감시·자동 heartbeat, 프레임 추출·COLMAP·3DGS 학습을 잇는 `build-3d-scene` 처리 명령 |
+| GPU Worker | 대기 작업의 단건·반복 처리, 지정 작업 수동 전송, 로컬 처리 명령 감시·자동 heartbeat, 동적 프레임 추출·COLMAP·3DGS 학습을 잇는 `build-3d-scene`과 고정 6 FPS B00 실험 및 증거 수집·검증 명령 |
 | 로컬 인프라 | 웹·백엔드·MySQL Compose, Worker 별도 Compose와 GPU 할당 설정 |
 
 Google 로그인과 OCI 전송은 각각 설정을 켜서 사용합니다. 환경변수와 관리자 지정은 [백엔드 실행 안내](../backend/README.md#google-로그인-개발-환경), API 형식은 [서비스 간 계약](../contracts/README.md)에 있습니다.
@@ -20,7 +20,7 @@ Google 로그인과 OCI 전송은 각각 설정을 켜서 사용합니다. 환�
 | Worker | Python 3.11 이상 | [Worker 전송 명령](../gpu-worker/README.md) |
 | 컨테이너 | Docker·Compose v2.30 이상, MySQL 8.4 | [Docker와 GPU 설정](../infra/README.md) |
 
-컨테이너로만 실행할 때 호스트에 Node.js·Java·Python을 모두 설치할 필요는 없습니다. Worker 전송 테스트에는 GPU가 필요하지 않습니다. `build-3d-scene` 실행에는 FFmpeg·COLMAP·Nerfstudio와 CUDA GPU가 필요하며 현재 Worker 이미지에는 포함되지 않습니다. 실제 학습 환경은 [실험 기록](experiments/README.md)에 남깁니다.
+컨테이너로만 실행할 때 호스트에 Node.js·Java·Python을 모두 설치할 필요는 없습니다. Worker 전송 테스트에는 GPU가 필요하지 않습니다. `build-3d-scene`은 [Runpod Worker 이미지](../infra/README.md#runpod-worker-이미지)에 패키징한 FFmpeg·COLMAP·Nerfstudio와 CUDA GPU를 사용합니다. 실제 학습 환경과 재구성 결과는 [실험 기록](experiments/README.md)에 남깁니다.
 
 ## CI 자동 검증
 
@@ -85,6 +85,12 @@ CI 통과는 아래 범위를 포함하지 않습니다. 해당 변경은 지금
 
 2026-11-22 재구성 처리 명령 연결: Worker에 FFmpeg 프레임 추출·COLMAP 카메라 추정·Nerfstudio 학습을 잇는 `build-3d-scene`을 추가하고 `process-next`의 처리 명령으로 연결했습니다. 등록 이미지가 기준(100장·20%)에 미달하면 `failure.json`을 남기고 `processing-failed`에 등록 정보를 담아 `retryable: false`로 보고하며, 백엔드는 이 형식을 검증하고 재시도 허용 값을 거부합니다. 팀원이 직접 실행한 결과, 대표 영상의 순차 매칭은 495장 중 2장만 등록돼 학습 전 `FAILED`로 보고됐고([실험 0003](experiments/0003-worker-queue-local-video.md)), 같은 JPG의 전수 매칭 모델(283장 등록)로는 학습 함수가 PLY를 생성해 뷰어에 표시됐습니다([실험 0004](experiments/0004-exhaustive-3dgs-viewer.md)). 현재 `claim-next` 응답에 매칭 방식이 없어 큐 처리는 항상 순차 매칭을 사용합니다. 0004는 큐를 거치지 않고 학습 함수를 직접 호출했으므로, 한 작업에서 점유부터 PLY 업로드·완료 보고까지 이어진 실행과 OCI·Linux GPU 컨테이너 실행은 아직 검증되지 않았습니다. 2026-12-01 Worker 단위 테스트 46개 중 45개 통과, GPU 재구성 테스트 1개는 환경변수가 없어 건너뛰었습니다.
 
+2026-12-05 Worker HTTPS 전송 검증: 임시 H2와 로컬 HTTPS 저장소를 사용해 실제 백엔드 API와 Python Worker를 HTTPS로 연결했습니다. 브라우저 개발 토큰의 작업 점유 요청은 `401`로 거부됐고, Worker 토큰으로는 합성 입력 다운로드부터 테스트 PLY 업로드, `RESULT_READY`, 미리보기 바이트 일치까지 확인했습니다. 저장소 요청에 인증 헤더가 없는 것도 검사했습니다. 백엔드 `verify`는 이 통합 테스트를 포함해 33개 통과(선택 MySQL 테스트 4개 제외), Worker 단위 테스트는 45개 통과(실영상 GPU 테스트 1개 제외)했습니다. 실제 Runpod에서 팀 백엔드·OCI 버킷으로 전송하는 검증이 남아 있습니다. [재현 방법](../backend/README.md#로컬-apiworker-전송-통합-테스트)
+
+2026-12-05 Runpod Worker 이미지 로컬 검증: GPU를 전달하지 않은 `linux/amd64` Docker 빌드에서 CUDA 지원 COLMAP과 gsplat 확장을 컴파일했습니다. 첫 빌드는 gsplat 컴파일 중 Docker 연결이 끊겼고, Docker 복구 후 COLMAP 캐시를 사용하고 gsplat 병렬 작업을 1개로 낮춰 완료했습니다. `cuobjdump`로 두 바이너리에 `sm_75`와 `sm_89` 코드가 포함된 것을 확인했습니다. 새 컨테이너에서 Worker CLI와 로컬 `sm_75` GPU의 COLMAP 추출·매칭, gsplat 렌더링·역전파가 통과했습니다. GPU 점검은 네트워크를 차단한 상태에서 합성 입력으로 실행했습니다. 새 Runpod Pod에서의 이미지 실행과 영상 전체 학습은 검증 대기입니다. [빌드·실행 방법](../infra/README.md#runpod-worker-이미지)
+
+2026-12-05 개발용 영상 등록·미리보기 검증: `/_dev/media`에서 저장 확인 재시도, 대기·처리·완료 상태 갱신, 읽기 URL 재발급, 기존 작업 재조회와 `404` 이후 자동 조회 중단을 확인했습니다. Chromium에서 백엔드·저장소 응답을 대체해 합성 PLY를 소프트웨어 WebGL로 렌더링했습니다. 회원 로그인 복귀와 CSRF 요청, 프로덕션 빌드의 기본 앱 표시도 해당 테스트에서 확인했습니다. 프론트 lint와 build가 통과했습니다. 실제 OAuth·OCI·Runpod를 잇는 전체 흐름은 별도 검증이 필요합니다. [개발 화면 사용법](../frontend/README.md#영상-전송과-ply-미리보기)
+
 ## 2026-12-06 실패 처리와 대표 영상 검증
 
 단계별 오류 코드·실행 시간 제한, 자동 재시도 없는 연산 실패 보고와 DB 저장, 전수 매칭 기본값, 프로세스 그룹 종료 처리를 추가했습니다. 상세 실행 조건은 [Worker 안내](../gpu-worker/README.md), 오류 형식은 [처리 실패 보고 계약](../contracts/README.md#처리-실패-보고)을 따릅니다.
@@ -97,6 +103,12 @@ CI 통과는 아래 범위를 포함하지 않습니다. 해당 변경은 지금
 | 대표 영상 전체 처리 | COLMAP 3.12.0에서 495장 중 282장 등록, 20,000스텝 학습·PLY 생성·모의 완료 보고 통과 | Windows 기존 GPU 실험 환경. 실제 OCI와 Linux 서버, 시각 품질·충돌 해결 효과는 검증하지 않음 |
 
 대표 영상의 소요 시간·파일 크기·환경과 버전 비교 한계는 [실험 0010](experiments/0010-colmap-version-comparison.md)에 기록했습니다. 과거 날짜의 검증 기록은 당시 상태로 유지합니다. 실제 Linux GPU 서버의 종료·OCI 통합 검증과 사용자 승인 재처리는 후속 작업입니다.
+
+2026-12-08 Runpod 기능 브랜치 통합 검증. 프론트 lint·빌드가 통과했고, Chromium에서 모의 백엔드와 저장소로 작업 재조회, 저장 확인 재시도, URL 재발급 후 합성 PLY 렌더링, 로그인 복귀와 CSRF 요청을 확인했습니다. 백엔드 `verify`는 로컬 HTTPS를 사용한 Worker 성공·실패 테스트를 포함해 36개 통과했고 MySQL 전용 4개를 건너뛰었습니다. Worker 테스트는 65개 통과했고 선택 테스트 7개를 건너뛰었습니다. Runpod·OCI·브라우저를 실영상으로 연결하는 전체 검증이 남아 있습니다.
+
+2026-12-08 B00 관측 기능 검증. Worker 테스트 88개 중 Linux Python 3.11에서 81개 통과·7개 건너뜀, Windows에서 80개 통과·8개 건너뜀입니다. Linux에서 SIGTERM 이후 하위 명령 종료와 로그 보존을 확인했습니다. 로컬 CUDA 컨테이너에서 합성 영상 6장 추출, COLMAP CUDA 추출·매칭과 mapper 실패 증거 회수·해시 확인을 수행했습니다. 별도의 합성 Sparse 모델로 2스텝 학습과 PLY 생성, 최종 체크포인트·TensorBoard Gaussian 수 수집, 이동한 회수본의 GT·체크포인트 렌더링을 확인했습니다. 서비스 B00과 20,000회 학습의 체크포인트 보존 및 실제 디스크 사용량 검증은 RunPod 실행에 남아 있습니다. [B00 실행·수집 방법](../gpu-worker/README.md#b00-instrumented-baseline)
+
+2026-12-08 RunPod 서비스 B00 검증. 승인 원본을 브라우저에서 OCI에 등록한 뒤 RunPod Worker가 Splatfacto 20,000회 학습을 완료했습니다. 백엔드의 `RESULT_READY`, 소유자 브라우저 렌더링과 OCI 결과의 SHA-256 일치, 로컬 회수본 884개 파일의 해시 검증을 확인했습니다. [B00 실측 결과](experiments/0016-runpod-service-b00.md)
 
 ## 2026-12-09 매물과 투어 공개 API
 

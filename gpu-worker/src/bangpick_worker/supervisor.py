@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from .experiment import ATTEMPT_ENV, CONFIG_ENV, SETTINGS_ENV, observe
 from .transfers import TransferError, Transfers
 
 import os
@@ -129,7 +130,8 @@ def supervise(job_id: str, lease: str, work_dir: Path, command: list[str], trans
 
 def supervise_in_slot(job_id: str, lease: str, work_dir: Path, command: list[str], transfers: Transfers,
                       heartbeat_interval: float = HEARTBEAT_INTERVAL_SECONDS, *,
-                      input_video: Path | None = None, output_ply: Path | None = None) -> int:
+                      input_video: Path | None = None, output_ply: Path | None = None,
+                      experiment=None, child_environment: dict | None = None) -> int:
     """호출자가 local_processing_slot을 보유한 상태에서 명령과 heartbeat를 감시한다.
 
     실행 중 오류가 나면 직접 실행한 자식 프로세스의 종료를 요청한다.
@@ -144,9 +146,14 @@ def supervise_in_slot(job_id: str, lease: str, work_dir: Path, command: list[str
             raise TransferError("The output path already contains a result for this attempt")
 
     # 시작 전 갱신이 거부되면 처리 명령을 실행하지 않는다.
-    renew_lease(transfers, job_id, lease)
+    with observe(experiment, "heartbeat"):
+        renew_lease(transfers, job_id, lease)
     environment = os.environ.copy()
-    environment.pop("BANGPICK_MEDIA_WORKER_TOKEN", None)
+    for key in ("BANGPICK_MEDIA_WORKER_TOKEN", CONFIG_ENV, ATTEMPT_ENV, SETTINGS_ENV):
+        environment.pop(key, None)
+    if child_environment:
+        environment.update({key: child_environment[key] for key in (ATTEMPT_ENV, SETTINGS_ENV)
+                            if key in child_environment})
     if input_video is not None:
         environment["BANGPICK_INPUT_VIDEO"] = str(input_video.resolve())
         environment["BANGPICK_OUTPUT_PLY"] = str(output_ply.resolve())
@@ -168,7 +175,8 @@ def supervise_in_slot(job_id: str, lease: str, work_dir: Path, command: list[str
                 if process.poll() is not None:
                     result = process.returncode
                     break
-                renew_lease(transfers, job_id, lease)
+                with observe(experiment, "heartbeat"):
+                    renew_lease(transfers, job_id, lease)
     except BaseException:
         _stop_process(process)
         raise

@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+FROM runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04@sha256:61a4aafb0094cd773f11eefa378929d5a687bd775febeb78eac62fc824141fb5
+
+# RTX 2060 SUPER for local testing and RTX 4090 for the Runpod experiment.
+ARG CUDA_ARCHITECTURES="75;89"
+ARG MAX_JOBS=3
+ARG FFMPEG_MAX_JOBS=6
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    PATH=/opt/bangpick-runtime/.venv/bin:/opt/bangpick-runtime/colmap/bin:/opt/bangpick-runtime/ffmpeg/bin:$PATH
+
+WORKDIR /app
+COPY runpod/setup.sh runpod/check.sh ./runpod/
+RUN --mount=type=cache,id=bangpick-colmap-3111-cu124,target=/var/cache/bangpick/colmap,sharing=locked \
+    --mount=type=cache,id=bangpick-ffmpeg-716,target=/var/cache/bangpick/ffmpeg,sharing=locked \
+    --mount=type=cache,target=/root/.cache/pip \
+    BANGPICK_COLMAP_BUILD_DIR=/var/cache/bangpick/colmap \
+    BANGPICK_FFMPEG_BUILD_DIR=/var/cache/bangpick/ffmpeg \
+    MAX_JOBS="$MAX_JOBS" FFMPEG_MAX_JOBS="$FFMPEG_MAX_JOBS" \
+    bash runpod/setup.sh /opt/bangpick-runtime "$CUDA_ARCHITECTURES" \
+    && rm -rf /var/lib/apt/lists/*
+
+# Build gsplat for the selected targets before the image reaches the GPU host.
+ARG GSPLAT_MAX_JOBS=1
+RUN --mount=type=cache,target=/root/.cache/pip \
+    TORCH_CUDA_ARCH_LIST="$(printf '%s' "$CUDA_ARCHITECTURES" | sed -E 's/([0-9])([0-9])/\1.\2/g')" \
+    MAX_JOBS="$GSPLAT_MAX_JOBS" python -m pip install --force-reinstall --no-deps --no-build-isolation \
+    'gsplat @ git+https://github.com/nerfstudio-project/gsplat.git@4d3a3b69db4de0326f983ccf7b7b255271a17b01' \
+    && python -c 'import torch; import gsplat.csrc'
+
+COPY pyproject.toml ./
+COPY src ./src
+RUN python -m pip install --no-cache-dir . \
+    && python -m pip freeze --local > /opt/bangpick-runtime/python-packages.txt \
+    && colmap -h | grep -qF 'with CUDA' \
+    && bangpick-worker --help >/dev/null
+
+WORKDIR /workspace
+ENTRYPOINT ["bangpick-worker"]
+CMD ["work-loop", "--work-dir", "/workspace/bangpick-worker", "--", "/opt/bangpick-runtime/.venv/bin/python", "-m", "bangpick_worker", "build-3d-scene", "--matching", "{matching}"]

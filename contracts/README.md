@@ -40,7 +40,7 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 | Worker | `POST /api/internal/media/jobs/{jobId}/collision-upload` | `{leaseId, sizeBytes}` | `transfer` |
 | Worker | `POST /api/internal/media/jobs/{jobId}/result-complete` | `{leaseId, skipCollision?}` | `{jobId, status}` |
 
-작업 조회의 `attemptCount`는 지금까지 점유된 횟수입니다. `errorCode`는 재시도를 기다리는 `QUEUED`(`attemptCount > 0`) 또는 `FAILED`일 때만 마지막 실패 코드(`INPUT_DOWNLOAD_FAILED`, `PROCESSING_FAILED`, `INSUFFICIENT_REGISTERED_IMAGES`, `LEASE_EXPIRED`)를 담고, 그 밖의 상태에서는 `null`입니다. 새 점유가 시작되면 이전 시도의 코드는 응답에 나타나지 않습니다. `retryAvailableAt`은 재시도를 기다리는 `QUEUED`일 때 다시 선택될 수 있는 ISO 8601 시각이며 그 밖에는 `null`입니다. 이미 지난 시각일 수 있습니다. 코드는 표시 문구가 아니므로 사용자 안내 문구는 브라우저에서 정합니다. 다른 응답의 `{jobId, status}` 형식은 바뀌지 않습니다.
+작업 조회의 `attemptCount`는 지금까지 점유된 횟수입니다. `errorCode`는 재시도를 기다리는 `QUEUED`(`attemptCount > 0`) 또는 `FAILED`일 때 마지막 실패 코드를 담고, 그 밖의 상태에서는 `null`입니다. 실패 코드에는 `INPUT_DOWNLOAD_FAILED`, `LEASE_EXPIRED`, [처리 실패 보고](#처리-실패-보고)의 코드가 포함됩니다. 새 점유가 시작되면 이전 시도의 코드는 응답에 나타나지 않습니다. `retryAvailableAt`은 재시도를 기다리는 `QUEUED`일 때 다시 선택될 수 있는 ISO 8601 시각이며 그 밖에는 `null`입니다. 이미 지난 시각일 수 있습니다. 사용자 안내 문구는 브라우저에서 정합니다. 다른 응답의 `{jobId, status}` 형식은 바뀌지 않습니다.
 
 `transfer`는 `{url, method, expiresAt, sizeBytes}`입니다. `url` 전체를 변경 없이 사용합니다. `PUT`은 multipart 폼이 아닌 **파일 바이트 자체**를 보냅니다. 만료는 ISO 8601 시각입니다. 전송 URL·토큰을 기록하거나 공유하지 않습니다. 응답에는 `Cache-Control: no-store`가 붙습니다.
 

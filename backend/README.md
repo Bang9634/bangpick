@@ -64,7 +64,9 @@ URL이 로컬 `bangpick_queue_test` DB를 가리키지 않으면 테스트는 �
 
 `BANGPICK_WORKER_E2E_PYTHON`에 Python 3.11 이상 실행 파일의 경로를 지정한 뒤 `backend/`에서 `./mvnw -Dtest=MediaWorkerLocalFlowTests test`를 실행합니다. Windows에서는 `.\mvnw.cmd`를 사용합니다. 변수 설정이 없으면 이 테스트는 건너뜁니다.
 
-테스트는 임시 H2 DB와 실행 중에 생성한 인증서를 사용하는 로컬 HTTPS 저장소를 띄웁니다. 합성 입력 바이트를 업로드한 뒤 실제 백엔드 API와 `process-next` 명령으로 작업을 처리하고, 결과 조회 URL에서 테스트용 PLY 바이트를 확인합니다. 영상 디코딩·PLY 렌더링·OCI 버킷·GPU 학습은 검증하지 않습니다. 인증서와 작업 파일은 테스트 종료 시 삭제합니다.
+테스트는 임시 H2 DB, 실제 백엔드 API, 로컬 테스트 저장소를 띄웁니다. 백엔드와 저장소 모두 테스트가 생성한 인증서로 루프백에서 HTTPS를 사용합니다. 브라우저 개발 토큰으로 Worker 작업 점유를 요청하면 `401`을 반환하는지 확인한 뒤, Worker 토큰을 사용하는 실제 `process-next`가 합성 입력을 내려받아 테스트용 PLY를 업로드하는지 검사합니다. 저장소는 `Authorization` 헤더가 포함된 요청을 거부하며, 테스트는 최종 `RESULT_READY` 상태와 소유자 미리보기의 PLY 바이트 일치를 확인합니다.
+
+테스트 종료 시 인증서와 작업 파일을 삭제합니다. 실제 Runpod에서 팀 백엔드에 접속하거나 OCI 버킷으로 전송하는 검증에는 해당 환경의 HTTPS 주소와 Worker 토큰이 필요합니다.
 
 ## OCI 파일 전송 개발 환경
 

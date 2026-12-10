@@ -56,7 +56,7 @@ Worker 실행 환경에 `BANGPICK_API_URL`과 `BANGPICK_MEDIA_WORKER_TOKEN`을 �
 2. COLMAP으로 카메라 위치를 추정합니다(`colmap/`). `--matching`은 `exhaustive`(기본) 또는 `sequential`입니다.
 3. Nerfstudio `splatfacto`로 학습하고(`3dgs/`) Gaussian Splat PLY를 내보낸 뒤 출력 경로로 옮깁니다.
 
-중간 결과는 출력 PLY와 같은 점유별 폴더 `<job-id>/attempts/<lease-id>/`에 남습니다. 실행 환경의 PATH에서 `ffmpeg`, `colmap`, `ns-train`, `ns-export`를 찾을 수 있어야 하고, 3DGS 학습에는 CUDA GPU가 필요합니다. 현재 Worker 이미지에는 이 도구가 없습니다. 실행 예와 환경은 [실험 0003](../docs/experiments/0003-worker-queue-local-video.md)·[0004](../docs/experiments/0004-exhaustive-3dgs-viewer.md)에 있습니다.
+중간 결과는 출력 PLY와 같은 점유별 폴더 `<job-id>/attempts/<lease-id>/`에 남습니다. 실행 환경의 PATH에서 `ffmpeg`, `colmap`, `ns-train`, `ns-export`를 찾을 수 있어야 하고, 3DGS 학습에는 CUDA GPU가 필요합니다. [Runpod Worker 이미지](../infra/README.md#runpod-worker-이미지)에 이 도구가 포함됩니다. 실행 예와 환경은 [실험 0003](../docs/experiments/0003-worker-queue-local-video.md)·[0004](../docs/experiments/0004-exhaustive-3dgs-viewer.md)에 있습니다.
 
 COLMAP이 선택한 모델에 등록한 이미지가 100장 미만이거나 전체의 20% 미만이면 학습 전에 중단합니다. **두 수치는 임시 기준이며 품질을 보장하는 값이 아닙니다.** [등록 기준 실험](../docs/experiments/0002-colmap-registration-criteria.md)을 바탕으로 다양한 입력에서 보완해야 하며, 연결 구간의 연속 미등록 장수를 추가 조건으로 사용할지는 후속 실험으로 판단합니다.
 
@@ -79,11 +79,11 @@ COLMAP이 선택한 모델에 등록한 이미지가 100장 미만이거나 전�
 
 분석용 픽셀·로그와 선택 필터 파일은 작업 디스크의 임시 폴더에 만들고 종료 시 정리합니다. JPG는 선택 장수와 실제 생성 장수가 일치하는지 검사한 뒤 `images/`로 옮깁니다. 실패하면 불완전한 JPG를 최종 폴더로 남기지 않습니다. CSV 등 검토용 파일은 생성하지 않습니다. 원본 전체를 축소 디코딩한 자료를 임시 디스크에 저장하므로 입력 길이에 따른 디스크 사용량과 처리 시간도 확인해야 합니다.
 
-NumPy·OpenCV는 `pyproject.toml`에서 설치합니다(`numpy>=1.26,<3`, `opencv-python-headless>=4.10,<5`). **동적 추출에는 FFmpeg 7.0 이상이 필요합니다.** 필터 파일을 읽는 `-/filter:v` 문법이 [FFmpeg 7.0에서 추가됨](https://github.com/FFmpeg/FFmpeg/blob/n7.0/Changelog)을 근거로 정한 최소 요구 버전입니다. 실제 추출을 검증한 버전은 9.0.2이며, 7.x부터 모든 버전의 동작을 검증했다는 의미는 아닙니다. 구버전용 `-filter_script:v` 대체 실행은 제공하지 않습니다.
+NumPy·OpenCV는 `pyproject.toml`에서 설치합니다(`numpy>=1.26,<3`, `opencv-python-headless>=4.10,<5`). **동적 추출에는 FFmpeg 7.0 이상이 필요합니다.** 필터 파일을 읽는 `-/filter:v` 문법은 FFmpeg 7.0에서 추가됐습니다. 실제 프레임 추출은 Windows의 FFmpeg 9.0.2와 Linux의 FFmpeg 7.1.6에서 검증했습니다. [FFmpeg 7.0 변경 이력](https://github.com/FFmpeg/FFmpeg/blob/n7.0/Changelog)
 
 전처리는 임시 폴더를 만들거나 영상을 디코딩하기 전에 `ffmpeg -version`을 확인합니다(조회 제한 10초, 전처리 전체 30분 예산에 포함). 7.0 미만이거나 숫자로 버전을 판별할 수 없는 빌드는 `INVALID_PREPROCESS_SETTINGS`와 안내 문구로 중단합니다. 버전 문자열이 없는 개발 빌드는 지원 여부를 추측하지 않고 버전이 명시된 배포본을 사용하도록 안내합니다. FFmpeg 미설치·조회 시간 초과·조회 실행 실패도 기존 오류 코드로 구분합니다. 운영 서버에서는 OS 기본 패키지가 요구 버전을 충족하는지 먼저 확인해야 합니다.
 
-직접 검증한 환경은 Windows·FFmpeg 9.0.2·NumPy 1.26.4·OpenCV 4.10.0(`opencv-python-headless 4.10.0.84`)입니다. 전체 COLMAP·3DGS 실행은 기존 Python 3.10.0 실험 환경에서 수행했고, 프로젝트 지원 범위인 Python 3.12.16의 별도 환경에서는 Worker 설치·전체 기본 테스트·실제 전처리를 확인했습니다. 허용한 의존성 버전 전체와 실제 Linux Worker 환경은 별도 검증이 필요합니다.
+Windows 실험은 NumPy 1.26.4와 OpenCV 4.10.0(`opencv-python-headless 4.10.0.84`)을 사용했습니다. 전체 COLMAP·3DGS 실행은 Python 3.10.0 실험 환경에서 수행했고, Python 3.12.16에서는 Worker 설치와 기본 테스트, 실제 전처리를 확인했습니다. Linux에서 동적 추출로 얻은 프레임을 사용한 전체 COLMAP·3DGS 실행은 별도 검증이 필요합니다.
 
 ### 실패 보고와 수동 재시도
 
@@ -169,6 +169,85 @@ Python 3.12 대표 영상 전처리 비교는 버전 검사 추가 전 수행했
 python -m unittest discover -s tests -p test_preprocess.py -v
 python -m unittest discover -s tests -p test_stage_failures.py -v
 ```
+
+### B00 Instrumented Baseline
+
+`process-next`, `work-loop`, 독립 `build-3d-scene`에서 `--experiment-config` 또는 `BANGPICK_EXPERIMENT_CONFIG`로 켭니다. 설정 파일 경로는 CLI가 우선하며, JSON의 상대 `root`는 파일의 부모 디렉터리를 기준으로 해석합니다. 서비스 실행은 내장 `build-3d-scene` 처리 명령을 사용합니다.
+
+일반 작업은 움직임 기반 동적 추출을 사용하며 FFmpeg 7 이상이 필요합니다. 실험 설정을 적용한 작업은 고정 FPS 경로로 실행됩니다. 실험 파일에 추출 값을 생략하면 6 FPS와 JPEG 품질 2를 사용합니다. [실측 B00 실행 환경](../docs/experiments/0016-runpod-service-b00.md#실행-환경)
+
+```json
+{
+  "root": "/workspace/experiments",
+  "job_id": "11111111-1111-4111-8111-111111111111",
+  "profile": true,
+  "preserve_artifacts": true,
+  "min_free_mib": 10240
+}
+```
+
+`job_id`를 실제 테스트 Job ID로 바꿉니다. 기본값은 모든 작업입니다. 큐 점유 순서는 백엔드가 정하므로 B00은 다른 작업이 없는 개발 큐에서 실행합니다. `min_free_mib`의 기본값은 0이며, 예시의 10 GiB는 실측 요구량이 아닙니다. 남은 공간이 설정값보다 작으면 증거를 불완전으로 표시하고 Worker 작업 경로에서 처리를 시도합니다.
+
+| 설정 | 생략 시 적용 |
+| --- | --- |
+| `fps`, `jpeg_quality` | 6, 2 |
+| `matching`, `single_camera`, `max_num_matches` | `exhaustive`, `true`, 12000 |
+| `camera_model`, `sift_max_num_features`, `sift_peak_threshold` | 설치된 COLMAP 기본값 |
+| `max_iterations`, `downscale_factor` | 20000, 1 |
+| `seed`, `camera_optimizer`, `scale_regularization` | 설치된 Nerfstudio 기본값 |
+| `densify_grad_thresh`, `densify_size_thresh`, `stop_split_at`, `cull_alpha_thresh`, `cull_scale_thresh` | 설치된 Nerfstudio 기본값 |
+
+실험 대상의 매칭은 백엔드 명시값 → 명시한 `--matching` → JSON `matching` → `exhaustive` 순입니다. `{matching}`은 자리표시자이며 CLI 명시값으로 집계하지 않습니다. `profile`과 `preserve_artifacts`의 기본값은 `true`입니다.
+
+RunPod 이미지 안에서 승인된 영상 작업 한 건을 처리합니다. API 주소와 Worker 토큰은 기존 환경 변수로 전달합니다.
+
+```sh
+bangpick-worker process-next --work-dir /workspace/bangpick-worker \
+    --experiment-config /workspace/b00.json -- \
+    /opt/bangpick-runtime/.venv/bin/python -m bangpick_worker build-3d-scene --matching '{matching}'
+```
+
+독립 실행은 `BANGPICK_INPUT_VIDEO`, `BANGPICK_OUTPUT_PLY`와 함께 `bangpick-worker build-3d-scene --experiment-config /workspace/b00.json`을 사용합니다.
+
+```text
+<root>/<job-id 또는 standalone>/<attempt-uuid>/
+├── manifest.json, environment.json
+├── input/source.<mp4|mov|webm>
+├── images/frame_*.jpg
+├── colmap/
+│   ├── database.db, images.txt, summary.json
+│   └── sparse/<model>/{cameras,images,points3D}.bin
+├── registration-coverage.json
+├── training/
+│   ├── scene/splatfacto/train/
+│   │   ├── config.yml, dataparser_transforms.json, events.out.tfevents.*
+│   │   └── nerfstudio_models/step-*.ckpt
+│   └── dataset.json, metrics.json, replay-config.yml       # 수집 후
+├── export/room.ply
+├── profiling/{gpu,system}.csv
+├── stage-timing.json                                     # 수집 후
+└── logs/
+    ├── worker.jsonl, ffmpeg.log
+    ├── colmap_feature_extraction.log, colmap_matching*.log, colmap_mapping.log
+    └── training_help.log, training.log, export.log
+```
+
+학습은 5,000스텝 간격과 마지막 체크포인트를 보존합니다. Nerfstudio 1.1.5에서 20,000회의 마지막 스텝은 19,999입니다. 수집 시 최종 체크포인트의 스텝과 Gaussian 수, TensorBoard의 기본 `Train Metrics Dict/gaussian_count`, PLY 헤더의 점 수를 확인합니다. 학습 wall-clock에는 체크포인트 저장과 로깅이 포함됩니다. 저장 시간의 독립 실측값은 `null`로 기록하며 파일별 크기, export 시간, 수집 시간을 제공합니다.
+
+Manifest에는 서비스·재구성·증거 상태를 각각 기록합니다. 같은 파일시스템에서 원본과 PLY는 하드링크로 재사용하고, 지원되지 않으면 복사합니다. 실패·시간 초과 중 생성된 부분 파일과 로그도 회수할 수 있습니다. 작업 중 디스크가 가득 차면 필요한 재구성 쓰기 자체가 실패할 수 있습니다. 등록 공백의 시간은 첫 JPG에 상대적인 FFmpeg 출력 프레임 간격으로 계산합니다. GPU CSV는 약 1초 간격의 장치 전체 샘플이며, VRAM은 MiB, 전력은 W, 온도는 °C입니다. PyTorch 프로세스 peak와 Pod 과금은 샘플에 포함되지 않습니다.
+
+#### 수집과 검증
+
+작업 종료 후 같은 Nerfstudio·PyTorch·TensorBoard 환경에서 수집합니다. `EXPECTED_SHA256`에는 실행 전 승인된 원본에서 계산한 값을 지정합니다.
+
+```sh
+bangpick-worker experiment-collect "$ATTEMPT" --expected-input-sha256 "$EXPECTED_SHA256"
+bangpick-worker experiment-verify "$ATTEMPT"
+```
+
+수집은 원본·JPG 메타데이터, 파일 목록·크기·SHA-256, 실제 설정으로 재생성한 train/val 목록과 카메라 내·외부 파라미터를 저장합니다. 재생성한 변환은 학습 시점에 저장한 변환과 대조합니다. `dataset.json`의 카메라와 PLY는 같은 Nerfstudio 정규화 월드를 사용하며 카메라는 OpenGL 축을 사용합니다. 두 명령의 종료 코드 2는 증거 불완전입니다. 검증 명령의 종료 코드 1은 내용 불일치 또는 읽기 실패입니다. 강제 중단으로 Manifest가 닫히지 않았다면 프로세스 종료를 확인한 뒤 `experiment-collect --stopped "$ATTEMPT"`를 사용합니다.
+
+회수한 Attempt 루트에서 `training/replay-config.yml`은 상대 경로로 데이터와 체크포인트를 읽습니다. 동일한 런타임에서 `ns-render dataset --load-config training/replay-config.yml --split test --rendered-output-names rgb gt-rgb --output-path /private/eval`로 평가 프레임을 렌더링할 수 있습니다. 렌더링 결과는 회수본 밖에 저장합니다. 수집·렌더링에는 신뢰하는 Worker가 생성한 설정과 체크포인트를 사용합니다. [RunPod 실행 전 확인과 회수](../infra/README.md#b00-실행-전-확인과-회수)
 
 ### 현재 확인한 실행 범위
 

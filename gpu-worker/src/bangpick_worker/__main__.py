@@ -1,10 +1,13 @@
 """Transfer media and process queued jobs with a local command."""
 
 import argparse
+from contextlib import contextmanager
+from dataclasses import asdict
 from enum import Enum
 import os
 import json
 from pathlib import Path
+import re
 import signal
 import sys
 from tempfile import NamedTemporaryFile
@@ -14,9 +17,13 @@ from uuid import UUID
 from .transfers import CHUNK_SIZE, PermanentTransferError, TransferError, Transfers
 from .supervisor import ProcessStartError, local_processing_slot, renew_lease, supervise, supervise_in_slot
 
-from .preprocess import PreprocessError, extract_frames
+from .preprocess import PreprocessError, extract_fixed_frames, extract_frames
 from .colmap_poses import ColmapError, InsufficientRegisteredImagesError ,estimate_camera_poses
 from .train_3dgs import TrainingError, train_3dgs
+from .experiment import ATTEMPT_ENV, CONFIG_ENV, SETTINGS_ENV, Experiment, link_or_copy, observe
+from .experiment_config import ExperimentConfigError, ExperimentSettings, processor_matching, resolve_matching
+from .experiment_evidence import SHA256_PATTERN, collect, record_environment, verify
+from .profiling import profile
 
 class ProcessNextResult(Enum):
     NO_JOB = "no_job"
@@ -106,14 +113,16 @@ def download_assigned(job_id: str, lease: str | None, directory: Path, transfers
     return lease, target
 
 
-def download_next_job(work_dir: Path, transfers: Transfers) -> tuple[str, str, Path, str] | None:
+def download_next_job(work_dir: Path, transfers: Transfers, *, open_experiment=None) -> tuple[str, str, Path, str] | None:
     work_dir.mkdir(parents=True, exist_ok=True)
+    claim_started = time.monotonic()
     next_job = transfers.claim_next()
     if next_job is None:
         print("No queued job")
         return None
     job_id = str(UUID(next_job["jobId"]))
     lease = str(UUID(next_job["leaseId"]))
+    experiment = open_experiment(job_id, next_job, time.monotonic() - claim_started) if open_experiment else None
     directory = work_dir / job_id
     try:
         directory.mkdir(parents=True, exist_ok=True)
@@ -126,7 +135,8 @@ def download_next_job(work_dir: Path, transfers: Transfers) -> tuple[str, str, P
             raise TransferError(f"Could not save the lease for job {job_id}; input failure was not confirmed") from None
         raise ReportedJobFailure(job_id, status, f"Could not save the lease for job {job_id}") from error
     print(f"Claimed job {job_id}")
-    lease, source = download_assigned(job_id, lease, directory, transfers, True)
+    with observe(experiment, "input_download"):
+        lease, source = download_assigned(job_id, lease, directory, transfers, True)
     matching = next_job.get("matching", "exhaustive")
     return job_id, lease, source, matching
 
@@ -172,6 +182,37 @@ def build_3d_scene(input_video: Path, output_ply: Path, *, matching: str = "exha
     model_dir = estimate_camera_poses(images_dir, colmap_dir, matching=matching)
     generated_ply = train_3dgs(images_dir, model_dir, training_dir)
     return generated_ply.rename(output_ply)
+
+
+def build_experiment_scene(input_video, output_ply, matching, settings, experiment):
+    if output_ply.exists():
+        raise FileExistsError("The result already exists for this attempt")
+    preserve = experiment is not None and experiment.artifacts_enabled()
+    directory = experiment.directory if preserve else output_ply.parent
+    images_dir = directory / "images"
+    with observe(experiment, "reconstruction"):
+        if experiment:
+            try:
+                with experiment.stage("runtime_inventory"):
+                    record_environment(experiment)
+            except (OSError, ValueError):
+                experiment.event("runtime_inventory", "unavailable")
+        with profile(experiment):
+            extract_fixed_frames(input_video, images_dir, fps=settings.fps, jpeg_quality=settings.jpeg_quality,
+                                 experiment=experiment, preserve=preserve)
+            model_dir = estimate_camera_poses(images_dir, directory / "colmap", matching=matching,
+                                              single_camera=settings.single_camera, settings=settings,
+                                              experiment=experiment, preserve=preserve)
+            generated = train_3dgs(images_dir, model_dir, directory / ("export" if preserve else "3dgs"),
+                                    max_iterations=settings.max_iterations, settings=settings,
+                                    experiment=experiment, preserve=preserve)
+        with observe(experiment, "result_publication"):
+            if preserve:
+                output_ply.parent.mkdir(parents=True, exist_ok=True)
+                link_or_copy(generated, output_ply)
+            else:
+                generated.rename(output_ply)
+    return output_ply
 
 
 def read_processing_failure(path: Path) -> dict[str, str | int] | None:
@@ -220,56 +261,130 @@ def process_next(args: argparse.Namespace, transfers: Transfers) -> ProcessNextR
     """
     if not args.processor:
         raise TransferError("Specify a processing command before claiming a job")
+    settings = getattr(args, "experiment_settings", None)
+    experiment = None
+    matching = None
+    selected = False
+
+    def open_experiment(job_id, claim, claim_seconds):
+        nonlocal experiment, matching, selected
+        selected = settings.job_id is None or settings.job_id == job_id
+        if not selected:
+            return None
+        try:
+            matching = resolve_matching("matching" in claim, claim.get("matching"),
+                                        processor_matching(args.processor), settings.matching)
+        except ExperimentConfigError:
+            matching = {"backend_present": "matching" in claim, "invalid": True}
+        experiment = Experiment.start(settings, job_id, matching, queued=True)
+        if experiment:
+            experiment.event("job_claim", "succeeded", seconds=round(claim_seconds, 6))
+        return experiment
+
     with local_processing_slot(args.work_dir):
-        claimed = download_next_job(args.work_dir, transfers)
-        if claimed is None:
-            return ProcessNextResult.NO_JOB
-        job_id, lease, source, matching = claimed
-        output = args.work_dir / job_id / "attempts" / lease / "room.ply"
+        service_status = "unconfirmed"
+        worker_status = "stopped"
         try:
-            if matching not in ("sequential", "exhaustive"):
-                raise ProcessStartError("COLMAP matching must be sequential or exhaustive")
+            observation = {"open_experiment": open_experiment} if settings else {}
+            claimed = download_next_job(args.work_dir, transfers, **observation)
+            if claimed is None:
+                return ProcessNextResult.NO_JOB
+            job_id, lease, source, default_matching = claimed
+            result = _process_claim(args, transfers, job_id, lease, source, default_matching,
+                                    settings if selected else None, experiment, matching)
+            service_status = "RESULT_READY"
+            worker_status = "completed"
+            return result
+        except ReportedJobFailure as error:
+            service_status = error.status
+            worker_status = "failure_reported"
+            raise
+        except KeyboardInterrupt:
+            worker_status = "interrupted"
+            raise
+        finally:
+            if experiment:
+                experiment.finish(service_status=service_status, worker_status=worker_status)
 
-            command = [matching if argument == "{matching}" else argument
-                       for argument in args.processor]
 
-            result = supervise_in_slot(job_id, lease, args.work_dir, command, transfers,
-                                       input_video=source, output_ply=output)
-            
-        except ProcessStartError as error:
+def _process_claim(args, transfers, job_id, lease, source, matching, settings, experiment, selection):
+    output = args.work_dir / job_id / "attempts" / lease / "room.ply"
+    try:
+        if matching not in ("sequential", "exhaustive"):
+            raise ProcessStartError("COLMAP matching must be sequential or exhaustive")
+        if settings and selection.get("invalid"):
+            raise ProcessStartError("COLMAP matching must be sequential or exhaustive")
+        if settings:
+            matching = selection["effective"]
+
+        command = [matching if argument == "{matching}" else argument
+                   for argument in args.processor]
+        experiment_options = {}
+        processing_source = source
+        if settings:
+            # argparse uses the last occurrence. The backend can override an explicit child CLI setting.
+            command = [f"--matching={matching}" if arg == "--matching={matching}" else arg for arg in command]
+            command.extend(["--matching", matching])
+            child_environment = {SETTINGS_ENV: json.dumps(asdict(settings))}
+            if experiment:
+                child_environment[ATTEMPT_ENV] = str(experiment.directory)
+                processing_source = experiment.snapshot_input(source)
+            experiment_options = {"experiment": experiment, "child_environment": child_environment}
+
+        result = supervise_in_slot(job_id, lease, args.work_dir, command, transfers,
+                                   input_video=processing_source, output_ply=output, **experiment_options)
+    except ProcessStartError as error:
+        with observe(experiment, "failure_report"):
             status = report_failure(transfers, job_id, lease, "processing-failed", retryable=False)
-            raise ReportedJobFailure(job_id, status, str(error)) from error
-        if result != 0:
-            failure = read_processing_failure(output.parent / "failure.json")
+        raise ReportedJobFailure(job_id, status, str(error)) from error
+    if result != 0:
+        failure = read_processing_failure(output.parent / "failure.json")
 
-            if failure is None:
-                message = f"Processing command exited with code {result}"
+        if failure is None:
+            message = f"Processing command exited with code {result}"
 
-            elif failure["code"] == "INSUFFICIENT_REGISTERED_IMAGES":
-                message = (
-                    f"COLMAP {failure['matching']}: "
-                    f"{failure['totalImages']}장 중 "
-                    f"{failure['registeredImages']}장 등록으로 학습 중단"
-                )
-            else:
-                message = f"Processing failed: {failure['code']}"
+        elif failure["code"] == "INSUFFICIENT_REGISTERED_IMAGES":
+            message = (
+                f"COLMAP {failure['matching']}: "
+                f"{failure['totalImages']}장 중 "
+                f"{failure['registeredImages']}장 등록으로 학습 중단"
+            )
+        else:
+            message = f"Processing failed: {failure['code']}"
+        with observe(experiment, "failure_report", code=failure["code"] if failure else None):
             status = report_failure(transfers, job_id, lease, "processing-failed", retryable=False, failure=failure)
-            raise ReportedJobFailure(job_id, status, message)
-        try:
+        raise ReportedJobFailure(job_id, status, message)
+    try:
+        with observe(experiment, "service_ply_validation"):
             validate_ply(output)
-        except (TransferError, OSError) as error:
+    except (TransferError, OSError) as error:
+        with observe(experiment, "failure_report"):
             status = report_failure(transfers, job_id, lease, "processing-failed", retryable=False)
-            message = str(error) if isinstance(error, TransferError) else "Could not read the PLY result"
-            raise ReportedJobFailure(job_id, status, message) from error
-        try:
+        message = str(error) if isinstance(error, TransferError) else "Could not read the PLY result"
+        raise ReportedJobFailure(job_id, status, message) from error
+    try:
+        with observe(experiment, "result_upload"):
             upload_ply(job_id, lease, output, transfers)
-        except (TransferError, OSError):
-            raise TransferError(f"Result upload for job {job_id} was not confirmed; retry upload using {output}") from None
-        try:
+    except (TransferError, OSError):
+        raise TransferError(f"Result upload for job {job_id} was not confirmed; retry upload using {output}") from None
+    try:
+        with observe(experiment, "result_complete"):
             complete_result(job_id, lease, transfers)
-        except TransferError:
-            raise TransferError(f"Completion for job {job_id} was not confirmed; retry complete") from None
-        return ProcessNextResult.COMPLETED
+    except TransferError:
+        raise TransferError(f"Completion for job {job_id} was not confirmed; retry complete") from None
+    return ProcessNextResult.COMPLETED
+
+
+@contextmanager
+def interrupt_on_sigterm():
+    def stop_on_sigterm(_signum, _frame):
+        raise TerminationRequested
+
+    previous_handler = signal.signal(signal.SIGTERM, stop_on_sigterm)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
 
 
 def work_loop(args: argparse.Namespace, transfers: Transfers) -> None:
@@ -278,11 +393,7 @@ def work_loop(args: argparse.Namespace, transfers: Transfers) -> None:
     A reported failure permits another claim only when the processor command
     has also stopped its own GPU descendants before exiting.
     """
-    def stop_on_sigterm(_signum, _frame):
-        raise TerminationRequested
-
-    previous_handler = signal.signal(signal.SIGTERM, stop_on_sigterm)
-    try:
+    with interrupt_on_sigterm():
         while True:
             try:
                 result = process_next(args, transfers)
@@ -293,13 +404,15 @@ def work_loop(args: argparse.Namespace, transfers: Transfers) -> None:
                 time.sleep(5)
             elif result != ProcessNextResult.COMPLETED:
                 raise TransferError("Processing returned an unknown result; stopping the worker")
-    finally:
-        signal.signal(signal.SIGTERM, previous_handler)
 
 
 def run(args: argparse.Namespace, transfers: Transfers) -> None:
     if args.action == "process-next":
-        process_next(args, transfers)
+        if getattr(args, "experiment_settings", None):
+            with interrupt_on_sigterm():
+                process_next(args, transfers)
+        else:
+            process_next(args, transfers)
         return
     if args.action == "work-loop":
         work_loop(args, transfers)
@@ -373,10 +486,20 @@ def main() -> None:
                                  help="Claim a queued job again and replace the saved lease")
         if action in {"run-process", "process-next", "work-loop"}:
             command.epilog = "Put -- before the local processing command."
+        if action in {"process-next", "work-loop"}:
+            command.add_argument("--experiment-config", type=Path)
     scene_command = commands.add_parser("build-3d-scene", 
                         help="Build a 3D scene from the input video and save the output PLY",)
-    scene_command.add_argument("--matching", choices=["sequential", "exhaustive"], default="exhaustive",
+    scene_command.add_argument("--matching", choices=["sequential", "exhaustive"],
                                help="COLMAP matching strategy (default: exhaustive)")
+    scene_command.add_argument("--experiment-config", type=Path)
+    collect_command = commands.add_parser("experiment-collect", help="Collect and hash a stopped private attempt")
+    collect_command.add_argument("attempt", type=Path)
+    collect_command.add_argument("--expected-input-sha256")
+    collect_command.add_argument("--stopped", action="store_true",
+                                 help="Confirm the attempt stopped even if its manifest did not finalize")
+    verify_command = commands.add_parser("experiment-verify", help="Check a collected attempt's bytes and SHA-256")
+    verify_command.add_argument("attempt", type=Path)
     
     argv = sys.argv[1:]
     if argv[:1] in (["run-process"], ["process-next"], ["work-loop"]):
@@ -392,6 +515,35 @@ def main() -> None:
     else:
         args = parser.parse_args(argv)
     try:
+        if args.action in {"experiment-collect", "experiment-verify"}:
+            try:
+                if args.action == "experiment-verify":
+                    status = verify(args.attempt)
+                else:
+                    expected = args.expected_input_sha256
+                    if expected and not re.fullmatch(SHA256_PATTERN, expected):
+                        parser.error("Expected input SHA-256 must use 64 lowercase hex characters")
+                    status = collect(args.attempt, expected, stopped=args.stopped)["evidence_status"]
+            except (OSError, ValueError, KeyError):
+                parser.exit(1, "Could not collect or verify this experiment attempt\n")
+            print(f"Experiment evidence: {status}")
+            if status != "collected":
+                parser.exit(2)
+            return
+        settings = None
+        managed = args.action == "build-3d-scene" and SETTINGS_ENV in os.environ
+        if managed:
+            settings = ExperimentSettings.parse(json.loads(os.environ[SETTINGS_ENV]))
+        elif args.action in {"process-next", "work-loop", "build-3d-scene"}:
+            config_path = args.experiment_config or os.getenv(CONFIG_ENV)
+            if config_path:
+                settings = ExperimentSettings.load(Path(config_path))
+        if settings and args.action in {"process-next", "work-loop"}:
+            if "build-3d-scene" not in args.processor:
+                raise ExperimentConfigError("Experiment Mode requires the built-in build-3d-scene processor")
+            explicit = processor_matching(args.processor)
+            resolve_matching(False, None, explicit, settings.matching)
+            args.experiment_settings = settings
         if args.action == "build-3d-scene":
             input_video = os.getenv("BANGPICK_INPUT_VIDEO")
             output_ply = os.getenv("BANGPICK_OUTPUT_PLY")
@@ -400,7 +552,10 @@ def main() -> None:
                 parser.error("BANGPICK_INPUT_VIDEO and BANGPICK_OUTPUT_PLY environment variables must be set for build-3d-scene")
             
             try:
-                build_3d_scene(Path(input_video), Path(output_ply), matching=args.matching)
+                if not settings:
+                    build_3d_scene(Path(input_video), Path(output_ply), matching=args.matching or "exhaustive")
+                else:
+                    _run_experiment_scene(args, settings, managed, Path(input_video), Path(output_ply))
 
             except (PreprocessError, ColmapError, TrainingError) as error:
                 failure = {
@@ -427,6 +582,8 @@ def main() -> None:
         
     except TerminationRequested:
         parser.exit(143, "Worker terminated\n")
+    except ExperimentConfigError as error:
+        parser.exit(2, f"{error}\n")
     except TransferError as error:
         parser.exit(1, f"{error}\n")
     except (ValueError, TypeError, AttributeError, KeyError):
@@ -435,6 +592,24 @@ def main() -> None:
         parser.exit(1, "File access or transfer failed; check the work directory and connection\n")
     except KeyboardInterrupt:
         parser.exit(130, "Processing interrupted\n")
+
+
+def _run_experiment_scene(args, settings, managed, input_video, output_ply):
+    matching = resolve_matching(False, None, args.matching, settings.matching)
+    with interrupt_on_sigterm():
+        if managed:
+            directory = os.getenv(ATTEMPT_ENV)
+            experiment = Experiment(Path(directory), settings) if directory else None
+            build_experiment_scene(input_video, output_ply, matching["effective"], settings, experiment)
+        else:
+            experiment = Experiment.start(settings, settings.job_id, matching, queued=False)
+            try:
+                if experiment and input_video.is_file():
+                    input_video = experiment.snapshot_input(input_video)
+                build_experiment_scene(input_video, output_ply, matching["effective"], settings, experiment)
+            finally:
+                if experiment:
+                    experiment.finish()
 
 
 if __name__ == "__main__":

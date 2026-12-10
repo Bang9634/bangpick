@@ -11,23 +11,27 @@ export function rememberAuthReturn(event: MouseEvent<HTMLAnchorElement>) {
     || event.shiftKey || event.altKey || event.currentTarget.origin !== window.location.origin) return
 
   try {
-    sessionStorage.setItem(authReturnKey, '1')
+    const path = window.location.pathname.replace(/\/$/, '')
+    sessionStorage.setItem(authReturnKey, path === DEV_MEDIA ? DEV_MEDIA : DEV_AUTH)
   } catch {
     // Google login can proceed when the browser blocks access to sessionStorage.
   }
 }
 
-/** 백엔드는 OAuth 결과와 관계없이 홈으로 돌려보내므로, 개발 페이지에서 시작한 로그인이면 인증 테스트로 되돌린다. */
+/** 개발 페이지에서 시작한 로그인이면 백엔드가 홈으로 보내는 OAuth 복귀 주소를 복원한다. */
 export function restoreDevAuthReturn() {
   const { pathname, search } = window.location
   if (pathname !== '/') return
 
+  let returnPath: string | null
   try {
-    if (sessionStorage.getItem(authReturnKey) !== '1') return
+    returnPath = sessionStorage.getItem(authReturnKey)
+    if (returnPath === '1') returnPath = DEV_AUTH
+    if (returnPath !== DEV_AUTH && returnPath !== DEV_MEDIA) return
     sessionStorage.removeItem(authReturnKey)
   } catch {
     return
   }
 
-  window.history.replaceState(window.history.state, '', DEV_AUTH + search)
+  window.history.replaceState(window.history.state, '', returnPath + search)
 }

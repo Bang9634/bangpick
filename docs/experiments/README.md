@@ -16,6 +16,20 @@
 | [0012 — 고정 6fps와 움직임 기반 동적 프레임 추출 비교](0012-motion-adaptive-frame-selection.md) | 직접 실행 | 고정 495장·동적 495장·동적 743장 비교. 같은 장수에서는 등록 감소, 장수 확대의 효과는 별도 대조 필요 |
 | [0013 — 같은 743장의 고정 9fps와 동적 프레임 추출 비교](0013-fixed9-vs-motion-frame-selection.md) | 직접 실행·0012 동적 결과 재사용 | 고정 313장·동적 549장 등록. 같은 사진 수에서 연결 개선 관측, 조건별 1회로 일반화는 보류 |
 | [0014 — 동적 추출의 흐림 후보 교체와 연결성 검사](0014-blur-candidate-connectivity-guard.md) | 직접 실행·기준 결과 재사용·사용자 육안 비교 보고 | 9장 교체 후 등록 549→537장, 시간 증가·육안 개선 불명확으로 적용 보류 |
+| [0015 — Runpod 독립 재구성 환경](0015-runpod-standalone-reconstruction.md) | Historical Baseline · 로컬 GPU·Runpod 직접 실행 | RTX 4090 Pod에서 실영상 847장 중 456장 등록, 20,000스텝 학습 후 PLY 생성 및 5개 시점 렌더링 |
+| [0016 — RunPod 서비스 B00 Instrumented Baseline](0016-runpod-service-b00.md) | RunPod·OCI·브라우저 직접 실행 | 847장 중 459장 등록, 20,000회 학습, 서비스 완료·실험 증거 검증 |
+
+## B00 Instrumented Baseline
+
+2026-12-08 B00 서비스 E2E를 완료했다. B01~B03은 B00의 입력, COLMAP 결과와 평가 카메라를 사용한다. [B00 실행 결과](0016-runpod-service-b00.md) · [Worker 실험 실행과 수집](../../gpu-worker/README.md#b00-instrumented-baseline)
+
+| 비교 항목 | Historical Baseline (0015) | B00 기록 위치 |
+| --- | --- | --- |
+| 입력 | 실영상 MP4 1개, SHA-256 및 길이·해상도 기록 | 수집 Manifest에서 승인 원본 SHA-256과 실제 다운로드 SHA-256 대조 |
+| GPU·환경 | RTX 4090, Ubuntu 24.04.5, CUDA 툴킷 12.8 | `environment.json`의 실제 GPU·드라이버·CUDA·OS와 이미지 다이제스트. 현재 Worker 이미지의 빌드 기준은 Ubuntu 22.04 및 CUDA 12.4 |
+| 라이브러리 | FFmpeg 6.1.1, COLMAP 3.11.1, Nerfstudio 1.1.5, gsplat 1.4.0 | `environment.json`의 실제 도구 버전과 VCS 리비전. 서비스 이미지의 고정 FFmpeg는 7.1.6이며 기존 B00의 실측 환경은 [실험 0016](0016-runpod-service-b00.md#실행-환경)에 기록 |
+| 설정 | 6 FPS·전수 매칭·20,000회. 당시 실제 `config.yml` 미보존 | Manifest의 명령·매칭 출처·설정, 실제 `config.yml`, `training/dataset.json`. 관측을 위해 5,000스텝 간격 및 최종 체크포인트 보존 |
+| 서비스 | 독립 실행과 오프라인 렌더링 | Job 상태·Worker Attempt·OCI 전송과 웹 뷰어 실측 |
 
 새 실험은 [템플릿](template.md)을 복사해 고유 번호와 이름을 붙입니다. 결과가 실패해도 입력·환경·명령·로그가 남으면 유효한 기록입니다.
 
