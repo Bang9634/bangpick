@@ -3,6 +3,10 @@ import { apiJson, type ApiRequest } from '@/lib/api/client'
 export type Transfer = { url: string; method: 'GET' | 'PUT'; expiresAt: string; sizeBytes: number }
 export type JobStatus = 'UPLOADING' | 'QUEUED' | 'PROCESSING' | 'RESULT_READY' | 'FAILED'
 export type Job = { jobId: string; status: JobStatus }
+/** 원본 영상 최대 크기(계약: 512 MiB). 백엔드도 URL 발급 때 다시 검사한다. */
+export const MAX_SOURCE_BYTES = 512 * 1024 * 1024
+export type JobErrorCode =
+  | 'INPUT_DOWNLOAD_FAILED' | 'PROCESSING_FAILED' | 'INSUFFICIENT_REGISTERED_IMAGES' | 'LEASE_EXPIRED'
 /** GET /api/media/jobs/{jobId} 응답. 다른 응답은 Job 형식만 반환한다. */
 export type JobDetail = Job & {
   errorCode: string | null
@@ -39,9 +43,13 @@ function videoContentType(file: File): string {
 }
 
 // 저장 확인만 실패했을 때 영상을 다시 보내지 않고 확인 요청만 재시도할 수 있다.
-export async function uploadSourceVideo(token: string | null, file: File, signal?: AbortSignal): Promise<string> {
+// listingId를 주면 등록자 본인 매물의 작업으로 만든다(회원 세션 전용).
+export async function uploadSourceVideo(token: string | null, file: File, signal?: AbortSignal,
+  listingId?: string): Promise<string> {
   const { jobId, transfer } = await requestMedia<Started>(token, '', {
-    method: 'POST', payload: { sizeBytes: file.size, contentType: videoContentType(file) }, signal,
+    method: 'POST',
+    payload: { sizeBytes: file.size, contentType: videoContentType(file), ...(listingId ? { listingId } : {}) },
+    signal,
   })
   await objectTransfer(transfer, 'PUT', file, signal)
   return jobId
@@ -55,11 +63,21 @@ export function getMediaJob(token: string | null, jobId: string, signal?: AbortS
   return requestMedia(token, `/${encodeURIComponent(jobId)}`, { signal })
 }
 
-export function requestResultPreview(token: string | null, jobId: string, signal?: AbortSignal): Promise<Transfer> {
+/** 미리보기 응답. 기존 transfer 형식에 충돌 데이터 GLB 읽기 정보(collision, 없으면 null)를 더한다. */
+export type Preview = Transfer & { collision: Transfer | null }
+
+/** 뷰어에 넘기는 결과 파일. PLY와, 있으면 충돌 데이터 GLB. */
+export type SceneFiles = { ply: Transfer; collision: Transfer | null }
+
+export function previewFiles({ collision, ...ply }: Preview): SceneFiles {
+  return { ply, collision: collision ?? null }
+}
+
+export function requestResultPreview(token: string | null, jobId: string, signal?: AbortSignal): Promise<Preview> {
   return requestMedia(token, `/${encodeURIComponent(jobId)}/preview`, { method: 'POST', signal })
 }
 
-export async function objectTransfer(grant: Transfer, method: Transfer['method'], body?: File, signal?: AbortSignal) {
+export async function objectTransfer(grant: Transfer, method: Transfer['method'], body?: Blob, signal?: AbortSignal) {
   const url = new URL(grant.url)
   if (url.protocol !== 'https:' || url.username || url.password || grant.method !== method) {
     throw new Error('파일 전송 URL이 올바르지 않습니다.')

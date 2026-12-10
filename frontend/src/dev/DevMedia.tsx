@@ -4,13 +4,13 @@ import { AccountControls } from '@/auth/AccountControls'
 import { useAccount } from '@/auth/useAccount'
 import { Button } from '@/components/ui/button'
 import {
-  confirmVideoUpload, requestResultPreview, uploadSourceVideo,
-  type JobStatus, type Transfer,
+  confirmVideoUpload, MAX_SOURCE_BYTES, previewFiles, requestResultPreview, uploadSourceVideo,
+  type JobStatus, type SceneFiles,
 } from '@/media/api'
 import { useMediaJob } from '@/media/useMediaJob'
 import { DEV_HOME, rememberAuthReturn } from './navigation'
 
-const ResultViewer = lazy(() => import('@/media/ResultViewer'))
+const TourViewer = lazy(() => import('@/viewer/TourViewer'))
 
 const statusText: Record<JobStatus, string> = {
   UPLOADING: '영상 저장 확인 대기',
@@ -44,7 +44,7 @@ function JobPanel({ selection, token, busy, onConfirm }: {
   const job = query.isError ? undefined : query.data
   const previewRequest = useRef<AbortController | null>(null)
   const [loadingPreview, setLoadingPreview] = useState(false)
-  const [preview, setPreview] = useState<Transfer | null>(null)
+  const [preview, setPreview] = useState<SceneFiles | null>(null)
   const [previewError, setPreviewError] = useState('')
 
   useEffect(() => () => previewRequest.current?.abort(), [])
@@ -58,7 +58,7 @@ function JobPanel({ selection, token, busy, onConfirm }: {
     setPreview(null)
     try {
       const transfer = await requestResultPreview(token, id, request.signal)
-      if (!request.signal.aborted) setPreview(transfer)
+      if (!request.signal.aborted) setPreview(previewFiles(transfer))
     } catch (failure) {
       if (!request.signal.aborted) setPreviewError(messageOf(failure))
     } finally {
@@ -106,7 +106,7 @@ function JobPanel({ selection, token, busy, onConfirm }: {
       {preview && job?.status === 'RESULT_READY' && (
         <div className="dev-media-preview">
           <Suspense fallback={<p role="status">뷰어를 불러오는 중…</p>}>
-            <ResultViewer transfer={preview} />
+            <TourViewer ply={preview.ply} collision={preview.collision} ariaLabel="PLY 결과 미리보기" />
           </Suspense>
         </div>
       )}
@@ -153,6 +153,10 @@ function MediaWorkspace({ developmentLogin }: { developmentLogin: boolean }) {
   }
 
   function submitVideo(video: File) {
+    if (video.size > MAX_SOURCE_BYTES) {
+      setError('영상 파일은 512 MiB를 초과할 수 없습니다.')
+      return
+    }
     void run('영상 업로드 중…', async signal => {
       setSelection(null)
       const id = await uploadSourceVideo(auth, video, signal)

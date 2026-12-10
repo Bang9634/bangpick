@@ -19,7 +19,7 @@ from bangpick_worker import experiment_evidence, profiling
 from bangpick_worker.colmap_poses import ColmapError, InsufficientRegisteredImagesError, estimate_camera_poses
 from bangpick_worker.experiment import ATTEMPT_ENV, CONFIG_ENV, SETTINGS_ENV, Experiment, link_or_copy
 from bangpick_worker.experiment_config import ExperimentConfigError, ExperimentSettings, resolve_matching
-from bangpick_worker.preprocess import PreprocessError, extract_frames
+from bangpick_worker.preprocess import PreprocessError, extract_fixed_frames
 from bangpick_worker.train_3dgs import TrainingError, _run_nerfstudio, train_3dgs
 
 
@@ -170,9 +170,22 @@ class ExperimentTests(unittest.TestCase):
             raise subprocess.TimeoutExpired(command, timeout)
 
         with patch.object(attempt, "command", side_effect=fail), self.assertRaises(PreprocessError) as failure:
-            extract_frames(video, images, experiment=attempt, preserve=True)
+            extract_fixed_frames(video, images, experiment=attempt, preserve=True)
         self.assertEqual(failure.exception.code, "FRAME_EXTRACTION_TIMEOUT")
         self.assertTrue((images / "frame_000001.jpg").is_file())
+
+    def test_b00_scene_uses_fixed_extraction(self):
+        source = self.root / "source.mp4"
+        output = self.root / "export" / "room.ply"
+        with (
+            patch.object(cli, "extract_frames") as dynamic,
+            patch.object(cli, "extract_fixed_frames", side_effect=PreprocessError("stop at extraction")) as fixed,
+            self.assertRaises(PreprocessError),
+        ):
+            cli.build_experiment_scene(source, output, "exhaustive", self.settings, None)
+        dynamic.assert_not_called()
+        fixed.assert_called_once_with(source, output.parent / "images", fps=6, jpeg_quality=2,
+                                      experiment=None, preserve=False)
 
     def test_timed_out_command_keeps_log_and_stops(self):
         attempt = self.start()

@@ -5,9 +5,9 @@ import static io.bangpick.backend.media.MediaStorage.Access.WRITE;
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.CONFLICT;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
+import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 
 import io.bangpick.backend.media.MediaJob.Status;
-import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -21,6 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 class MediaJobs {
     private static final long MAX_VIDEO = 512L * 1024 * 1024;
     private static final long MAX_PLY = 256L * 1024 * 1024;
+    private static final long MAX_COLLISION = 64L * 1024 * 1024;
     private static final Duration LEASE_DURATION = Duration.ofHours(6);
     private static final Duration READ_GRANT_DURATION = Duration.ofMinutes(5);
     private static final Duration WRITE_GRANT_DURATION = Duration.ofMinutes(15);
@@ -81,11 +82,8 @@ class MediaJobs {
             "PLY_SIZE_MISMATCH"
     );
 
-    record Transfer(URI url, String method, Instant expiresAt, long sizeBytes) {
-        @Override public String toString() { return "Transfer[method=" + method + ", sizeBytes=" + sizeBytes + "]"; }
-    }
-    record Upload(UUID jobId, Transfer transfer) {}
-    record Claim(UUID leaseId, Instant leaseExpiresAt, String extension, Transfer transfer) {
+    record Upload(UUID jobId, MediaTransfer transfer) {}
+    record Claim(UUID leaseId, Instant leaseExpiresAt, String extension, MediaTransfer transfer) {
         @Override public String toString() { return "Claim[leaseExpiresAt=" + leaseExpiresAt + "]"; }
     }
     record NextClaim(UUID jobId, UUID leaseId, Instant leaseExpiresAt) {
@@ -98,24 +96,32 @@ class MediaJobs {
 
     private final MediaJobRepository repository;
     private final MediaStorage storage;
+    private final ListingLink listings;
 
-    MediaJobs(MediaJobRepository repository, MediaStorage storage) {
+    /** listings는 매물 기능이 꺼진 환경(로그인 비활성 등)에서 null이다. */
+    MediaJobs(MediaJobRepository repository, MediaStorage storage, ListingLink listings) {
         this.repository = repository;
         this.storage = storage;
+        this.listings = listings;
     }
 
     @Transactional
-    public Upload start(String owner, String type, Long bytes) {
+    public Upload start(String owner, String type, Long bytes, UUID listingId) {
         if (type == null || !VIDEO_EXTENSIONS.containsKey(type)) {
             throw new ResponseStatusException(BAD_REQUEST, "Choose an MP4, MOV or WebM video");
         }
         checkSize(bytes, MAX_VIDEO);
+        if (listingId != null) {
+            // 개발 토큰 모드의 소유자는 회원이 아니므로 매물을 가질 수 없다.
+            if (listings == null) throw new ResponseStatusException(BAD_REQUEST, "Listings are not available");
+            listings.requireUploadTarget(listingId, owner);
+        }
         UUID id = UUID.randomUUID();
         Instant expires = Instant.now().plus(WRITE_GRANT_DURATION);
         String key = inputKey(id, type);
         var grant = storage.grant(key, WRITE, expires);
-        repository.insertUpload(id, owner, type, bytes, grant.id(), expires);
-        return new Upload(id, new Transfer(grant.url(), "PUT", expires, bytes));
+        repository.insertUpload(id, owner, type, bytes, grant.id(), expires, listingId);
+        return new Upload(id, new MediaTransfer(grant.url(), "PUT", expires, bytes));
     }
 
     @Transactional
@@ -131,7 +137,10 @@ class MediaJobs {
     }
 
     public JobDetail status(String owner, UUID id) {
-        MediaJob job = owned(load(id), owner);
+        return detail(owned(load(id), owner));
+    }
+
+    static JobDetail detail(MediaJob job) {
         // last_error_code는 새 점유 후에도 남으므로, 재시도 대기 중이거나 최종 실패일 때만 노출한다.
         boolean waitingForRetry = job.status() == Status.QUEUED && job.attemptCount() > 0;
         boolean failureApplies = waitingForRetry || job.status() == Status.FAILED;
@@ -139,11 +148,18 @@ class MediaJobs {
                 job.attemptCount(), waitingForRetry ? job.availableAt() : null);
     }
 
-    public Transfer preview(String owner, UUID id) {
+    /** 미리보기 응답. 기존 transfer 형식에 충돌 파일 읽기 정보(collision)를 더한다. */
+    public record Preview(java.net.URI url, String method, Instant expiresAt, long sizeBytes, MediaTransfer collision) {
+        @Override public String toString() { return "Preview[sizeBytes=" + sizeBytes + "]"; }
+    }
+
+    public Preview preview(String owner, UUID id) {
         MediaJob job = owned(load(id), owner);
         if (job.status() != Status.RESULT_READY) throw conflict("The PLY result is not ready");
         // RESULT_READY는 저장 확인 상태다. 이 링크는 소유자 전용 미리보기에 쓴다.
-        return grant(job.resultKey(), READ, Instant.now().plus(READ_GRANT_DURATION), job.resultBytes());
+        var files = ListingMedia.readFiles(storage, job, Instant.now().plus(READ_GRANT_DURATION));
+        MediaTransfer ply = files.transfer();
+        return new Preview(ply.url(), ply.method(), ply.expiresAt(), ply.sizeBytes(), files.collision());
     }
 
     /** 작업 한 건을 점유하고 ID를 반환한다. 점유는 GPU 실행 시작이나 전역 GPU 용량 확보를 뜻하지 않는다. */
@@ -182,6 +198,7 @@ class MediaJobs {
             throw conflict("The job is not yet available");
         }
         storage.revoke(job.resultGrantId());
+        storage.revoke(job.collisionGrantId());
         UUID lease = UUID.randomUUID();
         Instant leaseExpires = now.plus(LEASE_DURATION).truncatedTo(ChronoUnit.SECONDS);
         Claim response = inputGrant(job, lease, leaseExpires, now);
@@ -260,6 +277,7 @@ class MediaJobs {
         Status next = retry ? Status.QUEUED : Status.FAILED;
         Instant available = retry ? retryAt(now, job.attemptCount()) : null;
         storage.revoke(job.resultGrantId());
+        storage.revoke(job.collisionGrantId());
         if (repository.recordExpiredRecovery(id, lease, now, next, available) != 1) {
             throw conflict("The expired lease changed during recovery");
         }
@@ -293,32 +311,71 @@ class MediaJobs {
     }
 
     @Transactional
-    public Transfer startResult(UUID id, UUID lease, Long bytes) {
+    public MediaTransfer startResult(UUID id, UUID lease, Long bytes) {
         checkSize(bytes, MAX_PLY);
         MediaJob job = loadForUpdate(id);
         requireLease(job, lease);
         requireActiveLease(job);
         storage.revoke(job.resultGrantId());
+        // 결과 키가 바뀌므로 이전 결과에 붙은 충돌 파일 쓰기 권한도 회수한다.
+        storage.revoke(job.collisionGrantId());
         Instant writeDeadline = Instant.now().plus(WRITE_GRANT_DURATION).truncatedTo(ChronoUnit.SECONDS);
         Instant expires = writeDeadline.isBefore(job.leaseExpiresAt()) ? writeDeadline : job.leaseExpiresAt();
         // 재업로드는 새 객체 키를 사용해 이전 시도의 결과 파일과 섞이지 않게 한다.
         String key = "outputs/" + id + "/" + UUID.randomUUID() + "/room.ply";
         var grant = storage.grant(key, WRITE, expires);
         repository.recordResultUpload(id, grant.id(), key, bytes);
-        return new Transfer(grant.url(), "PUT", expires, bytes);
+        return new MediaTransfer(grant.url(), "PUT", expires, bytes);
+    }
+
+    /**
+     * 현재 결과와 같은 접두사의 충돌 파일(room.collision.glb) 쓰기 권한. 결과 업로드 권한을 먼저 받아야 한다.
+     * 다시 호출하면 이전 권한을 회수하고 같은 키로 새 권한을 준다.
+     */
+    @Transactional
+    public MediaTransfer startCollision(UUID id, UUID lease, Long bytes) {
+        checkSize(bytes, MAX_COLLISION);
+        MediaJob job = loadForUpdate(id);
+        requireLease(job, lease);
+        requireActiveLease(job);
+        if (job.resultKey() == null || !job.resultKey().endsWith("/room.ply")) {
+            throw conflict("Request a result upload grant first");
+        }
+        storage.revoke(job.collisionGrantId());
+        Instant writeDeadline = Instant.now().plus(WRITE_GRANT_DURATION).truncatedTo(ChronoUnit.SECONDS);
+        Instant expires = writeDeadline.isBefore(job.leaseExpiresAt()) ? writeDeadline : job.leaseExpiresAt();
+        String key = job.resultKey().substring(0, job.resultKey().length() - "room.ply".length()) + "room.collision.glb";
+        var grant = storage.grant(key, WRITE, expires);
+        repository.recordCollisionUpload(id, grant.id(), key, bytes);
+        return new MediaTransfer(grant.url(), "PUT", expires, bytes);
     }
 
     @Transactional
     public JobView finishResult(UUID id, UUID lease) {
+        return finishResult(id, lease, false);
+    }
+
+    /** skipCollision이면 충돌 파일 없이 PLY만 확인해 완료한다(GLB 업로드 실패 시 PLY 재업로드를 피하기 위함). */
+    @Transactional
+    public JobView finishResult(UUID id, UUID lease, boolean skipCollision) {
         MediaJob job = loadForUpdate(id);
         requireLease(job, lease);
         // 이미 완료된 동일 점유의 응답만 만료 후 재확인할 수 있다. 미완료 작업에는 유효한 점유가 필요하다.
         if (job.status() == Status.RESULT_READY) return view(job);
         requireActiveLease(job);
         if (job.resultGrantId() == null) throw conflict("Request a result upload grant first");
+        // 매물 기능 없이 완료하면 투어 버전이 영영 생기지 않으므로, 설정이 돌아올 때까지 완료를 받지 않는다.
+        if (job.listingId() != null && listings == null) {
+            throw new ResponseStatusException(SERVICE_UNAVAILABLE, "Listings are not available");
+        }
         storage.revoke(job.resultGrantId());
+        storage.revoke(job.collisionGrantId());
         verifySize(job.resultKey(), job.resultBytes());
+        if (skipCollision) repository.clearCollision(id);
+        else if (job.collisionKey() != null) verifySize(job.collisionKey(), job.collisionBytes());
         repository.markResultReady(id);
+        // 같은 트랜잭션에서 투어 버전을 만든다. 완료 재보고는 위에서 먼저 반환되므로 한 번만 실행된다.
+        if (job.listingId() != null) listings.resultReady(job.listingId(), id);
         return new JobView(id, Status.RESULT_READY);
     }
 
@@ -331,8 +388,8 @@ class MediaJobs {
         return "inputs/" + id + "/source" + VIDEO_EXTENSIONS.get(videoType);
     }
 
-    private Transfer grant(String key, MediaStorage.Access access, Instant expires, long bytes) {
-        return new Transfer(storage.grant(key, access, expires).url(), access == READ ? "GET" : "PUT", expires, bytes);
+    private MediaTransfer grant(String key, MediaStorage.Access access, Instant expires, long bytes) {
+        return new MediaTransfer(storage.grant(key, access, expires).url(), access == READ ? "GET" : "PUT", expires, bytes);
     }
 
     private void verifySize(String key, long expected) {

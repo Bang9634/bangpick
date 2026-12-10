@@ -22,7 +22,7 @@ export async function csrfHeaders(signal?: AbortSignal): Promise<Record<string, 
 }
 
 export type ApiRequest = {
-  method?: 'GET' | 'POST'
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   payload?: object
   headers?: Record<string, string>
   /** 회원 세션으로 상태를 바꾸는 요청이면 CSRF 헤더를 붙인다. */
@@ -45,6 +45,12 @@ export async function apiFetch(path: string,
 }
 
 export type ErrorMessages = Partial<Record<number, string>> & { fallback: string }
+
+/** 본문 없는 응답(204)을 기대하는 요청. 2xx가 아니면 ApiError를 던진다. */
+export async function apiNoContent(path: string, request: ApiRequest, messages: ErrorMessages): Promise<void> {
+  const response = await apiFetch(path, request)
+  if (!response.ok) throw new ApiError(response.status, messages[response.status] ?? messages.fallback)
+}
 
 /** 응답이 2xx가 아니면 상태 코드별 안내 문구를 담은 ApiError를 던진다. */
 export async function apiJson<T>(path: string, request: ApiRequest, messages: ErrorMessages): Promise<T> {

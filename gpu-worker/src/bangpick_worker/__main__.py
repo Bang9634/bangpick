@@ -17,7 +17,7 @@ from uuid import UUID
 from .transfers import CHUNK_SIZE, PermanentTransferError, TransferError, Transfers
 from .supervisor import ProcessStartError, local_processing_slot, renew_lease, supervise, supervise_in_slot
 
-from .preprocess import PreprocessError, extract_frames
+from .preprocess import PreprocessError, extract_fixed_frames, extract_frames
 from .colmap_poses import ColmapError, InsufficientRegisteredImagesError ,estimate_camera_poses
 from .train_3dgs import TrainingError, train_3dgs
 from .experiment import ATTEMPT_ENV, CONFIG_ENV, SETTINGS_ENV, Experiment, link_or_copy, observe
@@ -198,8 +198,8 @@ def build_experiment_scene(input_video, output_ply, matching, settings, experime
             except (OSError, ValueError):
                 experiment.event("runtime_inventory", "unavailable")
         with profile(experiment):
-            extract_frames(input_video, images_dir, fps=settings.fps, jpeg_quality=settings.jpeg_quality,
-                           experiment=experiment, preserve=preserve)
+            extract_fixed_frames(input_video, images_dir, fps=settings.fps, jpeg_quality=settings.jpeg_quality,
+                                 experiment=experiment, preserve=preserve)
             model_dir = estimate_camera_poses(images_dir, directory / "colmap", matching=matching,
                                               single_camera=settings.single_camera, settings=settings,
                                               experiment=experiment, preserve=preserve)

@@ -68,7 +68,7 @@ GPU override는 전송용 이미지에 GPU를 할당합니다. 호스트에는 N
 
 ## Runpod Worker 이미지
 
-[`Dockerfile.runpod`](../gpu-worker/Dockerfile.runpod)은 [독립 실행 실험](../docs/experiments/0011-runpod-standalone-reconstruction.md#기준-환경)에서 로컬 GPU로 검증한 Ubuntu 22.04 기준 이미지를 사용합니다. Worker 패키지와 FFmpeg, CUDA 지원 COLMAP, Nerfstudio, gsplat CUDA 확장을 이미지에 설치합니다. COLMAP과 gsplat의 기본 컴파일 대상은 연산 능력 7.5 RTX 2060 SUPER와 8.9 RTX 4090입니다. 다른 GPU를 대상으로 빌드할 때는 기준 PyTorch·CUDA가 그 GPU를 지원하는지 확인한 뒤 `--build-arg 'CUDA_ARCHITECTURES=86;89'`처럼 지정합니다. 패키지 버전 목록은 이미지의 `/opt/bangpick-runtime/python-packages.txt`에 있습니다.
+[`Dockerfile.runpod`](../gpu-worker/Dockerfile.runpod)은 [독립 실행 실험](../docs/experiments/0015-runpod-standalone-reconstruction.md#기준-환경)에서 로컬 GPU로 검증한 Ubuntu 22.04 기준 이미지를 사용합니다. Worker 패키지와 FFmpeg 7.1.6, CUDA 지원 COLMAP, Nerfstudio, gsplat CUDA 확장을 이미지에 설치합니다. FFmpeg는 공식 소스 배포본의 SHA-256을 검사하고 `ffmpeg`와 `ffprobe`를 함께 빌드합니다. COLMAP과 gsplat의 기본 컴파일 대상은 연산 능력 7.5 RTX 2060 SUPER와 8.9 RTX 4090입니다. 다른 GPU를 대상으로 빌드할 때는 기준 PyTorch·CUDA가 그 GPU를 지원하는지 확인한 뒤 `--build-arg 'CUDA_ARCHITECTURES=86;89'`처럼 지정합니다. 패키지 버전 목록은 이미지의 `/opt/bangpick-runtime/python-packages.txt`에 있습니다. [FFmpeg 공식 배포본](https://ffmpeg.org/releases/)
 
 저장소 루트에서 빌드합니다. 빌드에는 GPU가 필요 없고, 마지막 명령의 CUDA 점검에 GPU가 필요합니다.
 
@@ -82,7 +82,7 @@ Runpod Pod에서는 레지스트리에 올린 이미지의 태그 또는 다이�
 
 ### B00 실행 전 확인과 회수
 
-1. 승인된 원본의 SHA-256을 계산합니다. Historical Baseline과 같은 영상을 쓸 경우 [실험 0011의 SHA-256](../docs/experiments/0011-runpod-standalone-reconstruction.md#실영상-결과)과 대조합니다.
+1. 승인된 원본의 SHA-256을 계산합니다. Historical Baseline과 같은 영상을 쓸 경우 [실험 0015의 SHA-256](../docs/experiments/0015-runpod-standalone-reconstruction.md#실영상-결과)과 대조합니다.
 2. P0 반영 소스에서 이미지를 빌드하고 이미지의 OCI 다이제스트를 확인합니다. `BANGPICK_IMAGE_DIGEST`, `BANGPICK_SOURCE_REVISION`, `BANGPICK_SOURCE_DIRTY=true|false`를 실행 환경에 전달합니다. Worker는 실제 Python 소스의 SHA-256과 설치 패키지 목록도 저장합니다. 이미지 점검 명령으로 COLMAP CUDA와 gsplat를 확인합니다. 첫 학습의 LPIPS 모델 가중치 초기화에 필요한 캐시 또는 다운로드 경로도 확인합니다.
 3. Work와 실험 디렉터리를 비공개 영속 볼륨에 둡니다. 원본, 전체 JPG, DB·Sparse 모델, 주기 체크포인트, TensorBoard, PLY와 회수 공간을 계산합니다. 하드링크 미지원 볼륨은 원본과 PLY 복사본의 공간을 포함합니다.
 4. 다른 대기 작업이 없는 개발 큐에서 Worker 한 개를 사용합니다. [실험 설정과 단건 실행 명령](../gpu-worker/README.md#b00-instrumented-baseline)에 테스트 Job ID를 지정합니다. 업로드 제한 256 MiB, `RESULT_READY`와 소유자 뷰어 렌더링을 확인합니다. 권한 있는 결과 다운로드의 SHA-256을 수집 Manifest의 PLY 해시와 대조합니다.
@@ -92,7 +92,7 @@ Runpod Pod에서는 레지스트리에 올린 이미지의 태그 또는 다이�
 
 #### 최신 템플릿에서 기존 학습 런타임 사용
 
-RTX 4090을 최신 템플릿으로 빌렸다면 컨테이너의 기본 Python·PyTorch와 별도로 B00 환경을 구성할 수 있습니다. `Dockerfile.runpod`은 Ubuntu 22.04·CUDA 12.4 이미지 전용이며, `runpod/setup.sh`는 Ubuntu 버전과 Python 3.11의 PyTorch·torchvision 버전을 검사합니다. Ubuntu 24.04 템플릿에서는 [독립 실험의 런타임 구성 절차](../docs/experiments/0011-runpod-standalone-reconstruction.md#ubuntu-2404-pod에서-재현)를 참고하고, B00에 사용한 실제 CUDA 컴파일러·빌드 리비전을 Manifest와 함께 기록합니다.
+RTX 4090을 최신 템플릿으로 빌렸다면 컨테이너의 기본 Python·PyTorch와 별도로 B00 환경을 구성할 수 있습니다. `Dockerfile.runpod`은 Ubuntu 22.04·CUDA 12.4 이미지 전용이며, `runpod/setup.sh`는 Ubuntu 버전과 Python 3.11의 PyTorch·torchvision 버전을 검사합니다. Ubuntu 24.04 템플릿에서는 [독립 실험의 런타임 구성 절차](../docs/experiments/0015-runpod-standalone-reconstruction.md#ubuntu-2404-pod에서-재현)를 참고하고, B00에 사용한 실제 CUDA 컴파일러·빌드 리비전을 Manifest와 함께 기록합니다.
 
 | 선택 | 설치 및 검증 범위 |
 | --- | --- |

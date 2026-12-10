@@ -5,7 +5,8 @@ worker_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 runtime_dir=${1:-/workspace/bangpick-runtime}
 build_architectures=${2:-}
 colmap_commit=682ea9ac4020a143047758739259b3ff04dabe8d
-ffmpeg_version=7:4.4.2-0ubuntu0.22.04.1
+ffmpeg_version=7.1.6
+ffmpeg_sha256=d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f
 
 . /etc/os-release
 if [[ $ID != ubuntu || $VERSION_ID != 22.04 || $(uname -m) != x86_64 || $EUID != 0 ]]; then
@@ -53,10 +54,27 @@ runtime_dir=$(cd -- "$runtime_dir" && pwd)
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
-    build-essential cmake "ffmpeg=$ffmpeg_version" git ninja-build \
+    build-essential cmake curl git libx264-dev nasm ninja-build xz-utils \
     libboost-graph-dev libboost-program-options-dev libboost-system-dev \
     libcgal-dev libceres-dev libeigen3-dev libflann-dev libfreeimage-dev \
     libglew-dev libgoogle-glog-dev liblz4-dev libmetis-dev libsqlite3-dev
+
+ffmpeg_work_dir=${BANGPICK_FFMPEG_BUILD_DIR:-$runtime_dir}
+mkdir -p -- "$ffmpeg_work_dir"
+ffmpeg_archive="$ffmpeg_work_dir/ffmpeg-$ffmpeg_version.tar.xz"
+if ! printf '%s  %s\n' "$ffmpeg_sha256" "$ffmpeg_archive" | sha256sum --check --status; then
+    curl -fsSL --retry 3 "https://ffmpeg.org/releases/ffmpeg-$ffmpeg_version.tar.xz" -o "$ffmpeg_archive"
+    printf '%s  %s\n' "$ffmpeg_sha256" "$ffmpeg_archive" | sha256sum --check
+fi
+tar -xJf "$ffmpeg_archive" -C "$ffmpeg_work_dir"
+(
+    cd -- "$ffmpeg_work_dir/ffmpeg-$ffmpeg_version"
+    ./configure --prefix="$runtime_dir/ffmpeg" \
+        --disable-autodetect --disable-debug --disable-doc --disable-ffplay \
+        --enable-gpl --enable-libx264
+    make -j "${FFMPEG_MAX_JOBS:-${MAX_JOBS:-2}}"
+    make install
+)
 
 python3.11 -m venv --system-site-packages "$runtime_dir/.venv"
 . "$runtime_dir/.venv/bin/activate"
@@ -82,7 +100,7 @@ cmake -S "$source_dir" -B "$build_dir" -G Ninja \
 cmake --build "$build_dir" --parallel "${MAX_JOBS:-2}"
 cmake --install "$build_dir"
 
-export PATH="$runtime_dir/colmap/bin:$PATH"
+export PATH="$runtime_dir/colmap/bin:$runtime_dir/ffmpeg/bin:$PATH"
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$worker_dir/src"
 if [[ -z $build_architectures ]]; then
     bash "$worker_dir/runpod/check.sh"

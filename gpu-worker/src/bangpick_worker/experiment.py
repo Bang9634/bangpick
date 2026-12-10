@@ -90,7 +90,7 @@ class Experiment:
                 "schema_version": 1,
                 "experiment": "B00 Instrumented Baseline" if not deviations else "Instrumented reconstruction",
                 "baseline_setting_overrides": deviations,
-                "historical_baseline": "docs/experiments/0011-runpod-standalone-reconstruction.md",
+                "historical_baseline": "docs/experiments/0015-runpod-standalone-reconstruction.md",
                 "job_id": job_id,
                 "attempt_id": attempt_id,
                 "entrypoint": "service" if queued else "standalone",

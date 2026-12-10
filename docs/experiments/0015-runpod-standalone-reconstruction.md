@@ -1,4 +1,4 @@
-# 0011 — Runpod 독립 재구성 환경
+# 0015 — Runpod 독립 재구성 환경
 
 - 날짜: 2026-12-04 (KST)
 - 상태: 완료 (로컬 GPU 점검, Runpod 실영상 PLY 생성 및 렌더링)
@@ -22,6 +22,8 @@ Runpod GPU Pod에서 `build-3d-scene --matching exhaustive`를 실행한다. 승
 Runpod의 이미지 태그는 `2.4.0`이며 이미지 안의 PyTorch 버전은 `2.4.1`이다. 설치 스크립트는 실제 버전을 확인하고 CUDA 연산을 실행해 GPU 호환성을 검사한다. 점검이 끝나면 기준 이미지에 더해 Python 가상 환경에 설치된 패키지 버전을 작업 디렉터리의 `python-packages.txt`에 저장한다. [Runpod PyTorch 2.4 안내](https://www.runpod.io/articles/guides/pytorch-2-4-cuda-12-4) · [PyTorch 배포 명령](https://pytorch.org/get-started/previous-versions/#v241) · [COLMAP 3.11.1 빌드 환경](https://github.com/colmap/colmap/blob/3.11.1/docker/Dockerfile) · [Nerfstudio 1.1.5 의존성](https://github.com/nerfstudio-project/nerfstudio/blob/v1.1.5/pyproject.toml)
 
 ## 기준 이미지 실행 방법
+
+이 절차는 위 기준 코드에 해당합니다. 당시 작업 사본에서 설치·실행 명령을 사용합니다. 현재 Worker의 동적 전처리 런타임은 [RunPod Worker 이미지](../../infra/README.md#runpod-worker-이미지), 고정 6 FPS 경로를 쓰는 서비스 실험은 [B00](0016-runpod-service-b00.md)에 있습니다.
 
 1. 로컬 Docker에서 같은 기준 이미지를 검증할 때는 저장소 루트에서 아래 PowerShell 명령을 실행한다. 설치는 컨테이너에서 이루어진다. 로컬 GPU 한 개를 전달하고 저장소는 읽기 전용으로 연결한다.
 

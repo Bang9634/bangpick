@@ -8,6 +8,7 @@ import com.oracle.bmc.objectstorage.ObjectStorageClient;
 import com.oracle.bmc.objectstorage.model.CreatePreauthenticatedRequestDetails;
 import com.oracle.bmc.objectstorage.model.CreatePreauthenticatedRequestDetails.AccessType;
 import com.oracle.bmc.objectstorage.requests.CreatePreauthenticatedRequestRequest;
+import com.oracle.bmc.objectstorage.requests.DeleteObjectRequest;
 import com.oracle.bmc.objectstorage.requests.DeletePreauthenticatedRequestRequest;
 import com.oracle.bmc.objectstorage.requests.HeadObjectRequest;
 import java.net.URI;
@@ -69,6 +70,16 @@ final class OciMediaStorage implements MediaStorage {
         try {
             client.deletePreauthenticatedRequest(DeletePreauthenticatedRequestRequest.builder()
                     .namespaceName(namespace).bucketName(bucket).parId(grantId).build());
+        } catch (BmcException ex) {
+            if (ex.getStatusCode() != 404) throw unavailable();
+        }
+    }
+
+    @Override
+    public void delete(String key) {
+        try {
+            client.deleteObject(DeleteObjectRequest.builder()
+                    .namespaceName(namespace).bucketName(bucket).objectName(key).build());
         } catch (BmcException ex) {
             if (ex.getStatusCode() != 404) throw unavailable();
         }

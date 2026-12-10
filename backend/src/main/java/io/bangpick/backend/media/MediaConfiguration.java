@@ -5,6 +5,7 @@ import com.oracle.bmc.auth.ConfigFileAuthenticationDetailsProvider;
 import com.oracle.bmc.objectstorage.ObjectStorageClient;
 import com.oracle.bmc.retrier.RetryConfiguration;
 import java.io.IOException;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -36,8 +37,13 @@ class MediaConfiguration {
     }
 
     @Bean
-    MediaJobs mediaJobs(MediaJobRepository repository, MediaStorage storage) {
-        return new MediaJobs(repository, storage);
+    MediaJobs mediaJobs(MediaJobRepository repository, MediaStorage storage, ObjectProvider<ListingLink> listings) {
+        return new MediaJobs(repository, storage, listings.getIfAvailable());
+    }
+
+    @Bean
+    ListingMedia listingMedia(MediaJobRepository repository, MediaStorage storage) {
+        return new ListingMedia(repository, storage);
     }
 
     @Bean(destroyMethod = "close")

@@ -27,6 +27,13 @@ class SecurityConfiguration {
         PATHS.matcher(HttpMethod.POST, "/media/jobs/*/input-complete"),
         PATHS.matcher(HttpMethod.POST, "/media/jobs/*/preview")
     };
+    // 방문자 API는 로그인 없이 공개 매물만 다룬다. 투어 URL 발급은 회원과 무관한 읽기 권한이라 CSRF에서 제외한다.
+    private static final PathPatternRequestMatcher[] PUBLIC_LISTINGS = {
+        PATHS.matcher(HttpMethod.GET, "/public/listings"),
+        PATHS.matcher(HttpMethod.GET, "/public/listings/*"),
+        PATHS.matcher(HttpMethod.POST, "/public/listings/*/tour")
+    };
+    private static final PathPatternRequestMatcher PUBLIC_TOUR = PATHS.matcher(HttpMethod.POST, "/public/listings/*/tour");
     private static final PathPatternRequestMatcher[] WORKER_MEDIA = {
         PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/claim-next"),
         PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/*/claim"),
@@ -35,7 +42,8 @@ class SecurityConfiguration {
         PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/*/recover-expired"),
         PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/*/heartbeat"),
         PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/*/result-upload"),
-        PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/*/result-complete")
+        PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/*/result-complete"),
+        PATHS.matcher(HttpMethod.POST, "/internal/media/jobs/*/collision-upload")
     };
 
     @Bean
@@ -55,7 +63,10 @@ class SecurityConfiguration {
                                         && members.findById(member.memberId())
                                                 .filter(existing -> existing.role() == MemberRepository.Role.ADMIN).isPresent()))
                         .requestMatchers("/me", "/auth/csrf").authenticated()
-                        .requestMatchers(BROWSER_MEDIA).authenticated();
+                        .requestMatchers(BROWSER_MEDIA).authenticated()
+                        // 매물은 회원이 소유하므로 로그인을 켠 환경에서만 연다.
+                        .requestMatchers("/listings", "/listings/**").authenticated()
+                        .requestMatchers(PUBLIC_LISTINGS).permitAll();
             } else {
                 // The existing bearer-token flow remains available for local OCI transfer development.
                 routes.requestMatchers(BROWSER_MEDIA).permitAll();
@@ -66,6 +77,8 @@ class SecurityConfiguration {
             csrf.ignoringRequestMatchers(WORKER_MEDIA);
             if (!settings.enabled()) {
                 csrf.ignoringRequestMatchers(BROWSER_MEDIA);
+            } else {
+                csrf.ignoringRequestMatchers(PUBLIC_TOUR);
             }
         });
         http.exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))

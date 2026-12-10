@@ -69,6 +69,9 @@ class MediaTransferTests {
             return size;
         }
 
+        // 이 테스트는 객체 삭제를 쓰지 않는다.
+        @Override public void delete(String key) {}
+
         @Override public void revoke(String grantId) {
             if (grantId != null) grants.remove(grantId);
         }
@@ -98,6 +101,43 @@ class MediaTransferTests {
         assertThat(denied.getStatusCode()).isEqualTo(UNAUTHORIZED);
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
                 () -> new MediaAccess(false, OWNER, WORKER, WORKER));
+    }
+
+    @Test
+    void developmentTokenOwnerCannotAttachAListing() throws Exception {
+        // 개발 토큰 모드의 소유자는 회원이 아니므로 매물 기능이 없다.
+        send(400, "/media/jobs", OWNER, Map.of("sizeBytes", 123, "contentType", "video/mp4",
+                "listingId", UUID.randomUUID().toString()));
+    }
+
+    @Test
+    void listingRoutesStayClosedWhenMemberLoginIsOff() throws Exception {
+        send(401, "/public/listings?bbox=0,0,1,1", null, null);
+        send(401, "/listings/mine", OWNER, null);
+        send(403, "/public/listings/" + UUID.randomUUID() + "/tour", null, Map.of());
+    }
+
+    @Test
+    void linkedResultIsNotCompletedWhileListingsAreUnavailable() {
+        // 매물 기능이 꺼진 설정에서 완료를 받으면 투어 버전이 영영 생기지 않으므로 거부하고 상태를 유지한다.
+        String member = UUID.randomUUID().toString();
+        String listing = UUID.randomUUID().toString();
+        UUID id = UUID.randomUUID();
+        UUID lease = UUID.randomUUID();
+        jdbc.update("INSERT INTO members (id, identity_provider, provider_subject) VALUES (?, 'google', ?)",
+                member, member.getBytes());
+        jdbc.update("INSERT INTO listings (id, owner_id, status, title, created_at, updated_at) VALUES (?, ?, 'DRAFT', 't', 1, 1)",
+                listing, member);
+        jdbc.update("""
+                INSERT INTO media_jobs (id, owner_id, status, video_type, video_bytes, upload_expires, lease_id,
+                    lease_expires, attempt_count, result_par_id, result_key, result_bytes, listing_id)
+                VALUES (?, ?, 'PROCESSING', 'video/mp4', 10, 0, ?, ?, 1, 'grant', 'outputs/x/y/room.ply', 80, ?)
+                """, id.toString(), member, lease.toString(), Instant.now().plusSeconds(3600).getEpochSecond(), listing);
+        var refused = org.junit.jupiter.api.Assertions.assertThrows(ResponseStatusException.class,
+                () -> jobs.finishResult(id, lease));
+        assertThat(refused.getStatusCode().value()).isEqualTo(503);
+        assertThat(jdbc.queryForObject("SELECT status FROM media_jobs WHERE id = ?", String.class, id.toString()))
+                .isEqualTo("PROCESSING");
     }
 
     @Test

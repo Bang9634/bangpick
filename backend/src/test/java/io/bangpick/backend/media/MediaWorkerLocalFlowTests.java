@@ -276,6 +276,8 @@ class MediaWorkerLocalFlowTests {
             return bytes.length;
         }
 
+        @Override public void delete(String key) { objects.remove(key); }
+
         @Override public void revoke(String grantId) {
             if (grantId != null) grants.remove(grantId);
         }

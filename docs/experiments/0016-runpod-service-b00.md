@@ -1,7 +1,7 @@
-# 0012 — RunPod 서비스 B00 Instrumented Baseline
+# 0016 — RunPod 서비스 B00 Instrumented Baseline
 
 - 실행일은 2026-12-08 KST입니다.
-- 기준 입력은 [Historical Baseline 0011](0011-runpod-standalone-reconstruction.md#실영상-결과)과 SHA-256이 일치하는 영상 1개입니다.
+- 기준 입력은 [Historical Baseline 0015](0015-runpod-standalone-reconstruction.md#실영상-결과)와 SHA-256이 일치하는 영상 1개입니다.
 - 소스 기준은 `37a3a04` 작업 사본과 P0 변경이며, Pod에 설치한 Worker 소스 파일을 로컬 작업 사본과 대조했습니다.
 
 ## 실행 환경

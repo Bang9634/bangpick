@@ -5,14 +5,31 @@ export MAX_JOBS=${MAX_JOBS:-2}
 python --version
 nvcc --version
 ffmpeg -version | sed -n '1p'
+ffprobe -version | sed -n '1p'
 colmap -h | sed -n '1,4p'
 ns-train splatfacto --help >/dev/null
 ns-export gaussian-splat --help >/dev/null
 python -m bangpick_worker build-3d-scene --help
 
-# Exercise GPU feature extraction without transferring a real video.
+# Exercise both video extraction paths, then GPU feature extraction.
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
+ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=24' \
+    -t 1 -c:v libx264 -pix_fmt yuv420p -threads 1 "$scratch/sample.mp4"
+python - "$scratch" <<'PY'
+from pathlib import Path
+import sys
+
+from bangpick_worker.preprocess import extract_fixed_frames, extract_frames
+
+root = Path(sys.argv[1])
+video = root / "sample.mp4"
+if extract_frames(video, root / "dynamic") <= 0:
+    raise SystemExit("Dynamic extraction did not produce any frames.")
+if extract_fixed_frames(video, root / "fixed") != 6:
+    raise SystemExit("Expected six frames from the one-second fixed 6 FPS sample.")
+PY
+
 mkdir "$scratch/images"
 ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=2' \
     -frames:v 2 -threads 1 "$scratch/images/%03d.jpg"

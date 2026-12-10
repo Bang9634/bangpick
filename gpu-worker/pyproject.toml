@@ -7,7 +7,10 @@ name = "bangpick-gpu-worker"
 version = "0.1.0"
 description = "Object transfers and local process supervision for bangpick jobs"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "numpy>=1.26,<3",
+    "opencv-python-headless>=4.10,<5",
+]
 
 [project.scripts]
 bangpick-worker = "bangpick_worker.__main__:main"

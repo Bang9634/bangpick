@@ -70,5 +70,4 @@ for diagram_source do
 done
 
 # 문법 오류가 있으면 PlantUML이 0이 아닌 코드로 종료해 스크립트가 중단된다.
-render -tsvg "$@"
 render -tpng -Sdpi=160 "$@"

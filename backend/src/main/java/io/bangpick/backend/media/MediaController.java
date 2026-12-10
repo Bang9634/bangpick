@@ -24,7 +24,10 @@ class MediaController {
         this.jobs = jobs;
     }
 
-    record UploadRequest(String contentType, Long sizeBytes) {}
+    record UploadRequest(String contentType, Long sizeBytes, UUID listingId) {}
+    record CompleteRequest(UUID leaseId, Boolean skipCollision) {
+        @Override public String toString() { return "CompleteRequest[skipCollision=" + skipCollision + "]"; }
+    }
     record LeaseRequest(UUID leaseId) {
         @Override public String toString() { return "LeaseRequest[redacted]"; }
     }
@@ -46,7 +49,8 @@ class MediaController {
     ResponseEntity<MediaJobs.Upload> start(@AuthenticationPrincipal MemberPrincipal principal,
                                           @RequestHeader(value = "Authorization", required = false) String token,
                                           @RequestBody UploadRequest request) {
-        return noStore(jobs.start(access.requireOwner(principal, token), request.contentType(), request.sizeBytes()));
+        return noStore(jobs.start(access.requireOwner(principal, token), request.contentType(), request.sizeBytes(),
+                request.listingId()));
     }
 
     @PostMapping("/media/jobs/{jobId}/input-complete")
@@ -64,7 +68,7 @@ class MediaController {
     }
 
     @PostMapping("/media/jobs/{jobId}/preview")
-    ResponseEntity<MediaJobs.Transfer> preview(@AuthenticationPrincipal MemberPrincipal principal,
+    ResponseEntity<MediaJobs.Preview> preview(@AuthenticationPrincipal MemberPrincipal principal,
                                                 @RequestHeader(value = "Authorization", required = false) String token,
                                                 @PathVariable UUID jobId) {
         return noStore(jobs.preview(access.requireOwner(principal, token), jobId));
@@ -114,7 +118,7 @@ class MediaController {
     }
 
     @PostMapping("/internal/media/jobs/{jobId}/result-upload")
-    ResponseEntity<MediaJobs.Transfer> resultUpload(@RequestHeader(value = "Authorization", required = false) String token,
+    ResponseEntity<MediaTransfer> resultUpload(@RequestHeader(value = "Authorization", required = false) String token,
                                                      @PathVariable UUID jobId, @RequestBody ResultRequest request) {
         access.requireWorker(token);
         return noStore(jobs.startResult(jobId, request.leaseId(), request.sizeBytes()));
@@ -122,9 +126,16 @@ class MediaController {
 
     @PostMapping("/internal/media/jobs/{jobId}/result-complete")
     ResponseEntity<MediaJobs.JobView> resultComplete(@RequestHeader(value = "Authorization", required = false) String token,
-                                                     @PathVariable UUID jobId, @RequestBody LeaseRequest request) {
+                                                     @PathVariable UUID jobId, @RequestBody CompleteRequest request) {
         access.requireWorker(token);
-        return noStore(jobs.finishResult(jobId, request.leaseId()));
+        return noStore(jobs.finishResult(jobId, request.leaseId(), Boolean.TRUE.equals(request.skipCollision())));
+    }
+
+    @PostMapping("/internal/media/jobs/{jobId}/collision-upload")
+    ResponseEntity<MediaTransfer> collisionUpload(@RequestHeader(value = "Authorization", required = false) String token,
+                                                  @PathVariable UUID jobId, @RequestBody ResultRequest request) {
+        access.requireWorker(token);
+        return noStore(jobs.startCollision(jobId, request.leaseId(), request.sizeBytes()));
     }
 
     private static <T> ResponseEntity<T> noStore(T body) {

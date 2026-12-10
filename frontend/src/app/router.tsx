@@ -1,5 +1,5 @@
 import { createBrowserRouter, type RouteObject } from 'react-router'
-import { HomePage } from '@/pages/HomePage'
+import { HomePage } from '@/pages/home/HomePage'
 import { NotFoundPage, RouteErrorPage } from '@/pages/ErrorPages'
 import { RootLayout } from './RootLayout'
 
@@ -22,6 +22,16 @@ export function createRouter() {
       HydrateFallback: () => null,
       children: [
         { index: true, Component: HomePage },
+        // 지도 SDK와 매물 화면은 지도에 들어올 때만 내려받는다.
+        { path: 'map', lazy: { Component: async () => (await import('@/pages/MapPage')).MapPage } },
+        { path: 'listings/:listingId', lazy: { Component: async () => (await import('@/pages/ListingPage')).ListingPage } },
+        // 등록자 화면.
+        { path: 'my/listings', children: [
+          { index: true, lazy: { Component: async () => (await import('@/pages/owner/MyListingsPage')).MyListingsPage } },
+          { path: 'new', lazy: { Component: async () => (await import('@/pages/owner/NewListingPage')).NewListingPage } },
+          { path: ':listingId', lazy: { Component: async () => (await import('@/pages/owner/ManageListingPage')).ManageListingPage } },
+        ] },
+        { path: 'admin/listings', lazy: { Component: async () => (await import('@/pages/admin/AdminListingsPage')).AdminListingsPage } },
         ...devRoutes,
         { path: '*', Component: NotFoundPage },
       ],
