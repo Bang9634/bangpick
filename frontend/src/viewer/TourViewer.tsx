@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { cn } from '@/lib/utils'
 import type { Transfer } from '@/media/api'
 import { ViewerEngine, type CollisionState } from './engine'
+import { glass } from './glass'
+import { GlassGuide } from './GlassGuide'
 import { Joystick } from './Joystick'
 
 type Props = {
@@ -26,8 +28,9 @@ function useTouchDevice() {
 }
 
 /**
- * 3D 투어 뷰어(PLY + 충돌 GLB). 데스크톱은 WASD·방향키 이동과 마우스 끌기 시점 전환, 모바일은 가상 조이패드
- * 이동과 한 손가락 끌기 시점 전환, 두 손가락 확대다. 시점 초기화로 처음 위치로 돌아간다.
+ * 3D 투어 뷰어(PLY + 충돌 GLB). 1인칭 시점이다. 데스크톱은 WASD·방향키 수평 이동, Q·E 높이 조절, 마우스 끌기
+ * 둘러보기, 휠 확대(시야각)이고, 모바일은 가상 조이패드 이동, 한 손가락 끌기 둘러보기, 두 손가락 확대다.
+ * 시점 초기화로 처음 위치·시선·시야각으로 돌아간다.
  */
 export default function TourViewer({ ply, collision = null, fill = false, ariaLabel = '3D 장면' }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -74,6 +77,11 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
   }, [ply, collision, fill])
 
   const ready = status === ''
+  const guide = touch
+    ? ['조이패드로 이동', '화면을 끌어 둘러보기', '두 손가락으로 확대']
+    : [...(fill ? [] : ['화면을 누른 뒤 키로 조작']), 'W A S D·방향키로 이동(Shift는 빠르게)', 'Q E로 아래·위 이동', '끌어서 둘러보기 · 휠로 확대']
+  const collisionNote = collisionState === 'failed' ? '이동 제한 데이터를 불러오지 못해 자유롭게 이동합니다.'
+    : collisionState === 'none' ? '이동 제한 데이터가 없어 벽을 통과할 수 있습니다.' : null
   const toggleCollision = () => {
     const next = !showCollision
     setShowCollision(next)
@@ -83,31 +91,30 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
   return (
     <div ref={frameRef} tabIndex={fill ? undefined : 0} aria-label={fill ? undefined : `${ariaLabel}. 누른 뒤 W A S D로 이동합니다.`}
       className={cn('relative overflow-hidden bg-black text-white outline-offset-2', fill ? 'h-full' : 'h-[clamp(250px,56vh,560px)] rounded-sm')}>
-      <div ref={hostRef} className="size-full [&_canvas]:block [&_canvas]:touch-none" role="img" aria-label={ariaLabel} />
+      <div ref={hostRef} className="size-full [&_canvas]:block [&_canvas]:touch-none [&_canvas]:cursor-grab [&_canvas]:active:cursor-grabbing" role="img" aria-label={ariaLabel} />
       {status && <p role="status" className="absolute inset-0 grid place-items-center p-6 text-center text-caption">{status}</p>}
       {ready && (
         <>
-          <div className="absolute top-3 left-3 flex flex-wrap gap-2">
+          <div className="absolute top-[max(0.75rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] flex flex-wrap gap-2 pr-3">
             <button type="button" onClick={() => engineRef.current?.reset()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-chip/64 px-3 text-caption text-ink backdrop-blur hover:bg-chip/80">
+              className={cn('inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-caption', glass)}>
               <RotateCcw aria-hidden className="size-4" />시점 초기화
             </button>
             {collisionState === 'loaded' && (
               <button type="button" aria-pressed={showCollision} onClick={toggleCollision}
-                className={cn('inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-caption backdrop-blur',
-                  showCollision ? 'bg-primary text-white' : 'bg-chip/64 text-ink hover:bg-chip/80')}>
+                className={cn('inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-caption',
+                  showCollision ? 'bg-primary text-white' : glass)}>
                 <Box aria-hidden className="size-4" />이동 제한 영역
               </button>
             )}
           </div>
-          <p className="pointer-events-none absolute right-3 bottom-3 max-w-[60%] text-right text-fine text-white/70">
-            {touch ? '조이패드로 이동 · 화면을 끌어 둘러보기 · 두 손가락으로 확대'
-              : `${fill ? '' : '화면을 누른 뒤 '}W A S D·방향키로 이동(Shift는 빠르게) · 끌어서 둘러보기 · 휠로 확대`}
-            {collisionState === 'failed' && <><br />이동 제한 데이터를 불러오지 못해 자유롭게 이동합니다.</>}
-            {collisionState === 'none' && <><br />이동 제한 데이터가 없어 벽을 통과할 수 있습니다.</>}
-          </p>
+          {/* 터치 기기는 왼쪽 아래 조이패드(왼쪽 여백 + 지름 8rem)와 겹치지 않도록 안내 폭을 그만큼 줄인다. */}
+          <div className={cn('absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] flex justify-end',
+            touch ? 'max-w-[calc(100%-11rem)]' : 'max-w-[min(70%,24rem)]')}>
+            <GlassGuide lines={guide} note={collisionNote} />
+          </div>
           {touch && (
-            <div className="absolute bottom-6 left-6">
+            <div className="absolute bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-[max(1.5rem,env(safe-area-inset-left))]">
               <Joystick onMove={(x, y) => engineRef.current?.setStick(x, y)} />
             </div>
           )}

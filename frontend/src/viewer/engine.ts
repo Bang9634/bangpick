@@ -1,8 +1,7 @@
 import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark'
 import {
-  Clock, Color, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, Vector3, WebGLRenderer,
+  Clock, Color, MathUtils, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, Vector3, WebGLRenderer,
 } from 'three'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { objectTransfer, type Transfer } from '@/media/api'
 import { CollisionWorld } from './collision'
@@ -13,8 +12,20 @@ const MOVE_KEYS: Record<string, [number, number]> = {
   KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1],
   KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0],
 }
-/** 바닥·천장을 똑바로 보면 앞 방향을 정할 수 없으므로 시선 각도에 여유를 둔다. */
-const POLAR_MARGIN = 0.05
+/** 높이 조절. 앞뒤 이동은 시선이 기울어도 수평을 유지하므로, 높이는 이 키로만 바뀐다. */
+const VERTICAL_KEYS: Record<string, number> = { KeyE: 1, KeyQ: -1 }
+/** 바닥·천장을 똑바로 보면 뒤집혀 보이지 않도록 위아래 시선 각도에 여유를 둔다. */
+const PITCH_LIMIT = Math.PI / 2 - 0.05
+/** 확대·축소는 카메라를 옮기지 않고 시야각만 바꾼다. 실내에서 뒤로 물러나 벽에 걸리지 않게 하기 위해서다. */
+const DEFAULT_FOV = 60
+const MIN_FOV = 30
+const MAX_FOV = 90
+/**
+ * 재구성 결과의 위쪽(z)을 뷰어의 위쪽(y)으로 맞추는 회전. Nerfstudio는 촬영 카메라들의 평균 위쪽 방향을 +z로
+ * 정렬해 PLY를 내보낸다(orientation_method 기본값 up). 실제 샘플 PLY에서 y 위로 보면 바닥을 보며 시작함을 확인했다.
+ * 투어 데이터에 위쪽 방향이 생기면(결정 0009) 그 값으로 바꾼다. 충돌 GLB도 같은 좌표계라 같은 회전을 준다.
+ */
+const MODEL_ROTATION_X = -Math.PI / 2
 
 export type CollisionState = 'none' | 'loaded' | 'failed'
 
@@ -26,28 +37,35 @@ function isOtherControl(target: EventTarget | null, host: HTMLElement) {
 }
 
 /**
- * 3D 투어 장면. PLY(3DGS)와 충돌 데이터 GLB를 같은 좌표계로 겹쳐 둔다. 마우스(한 손가락) 끌기는 오르빗 시점
- * 전환, WASD·방향키(모바일은 가상 조이패드)는 보는 방향 기준의 수평 이동이다. 충돌 데이터가 있으면 이동과
- * 오르빗 모두 벽 앞에서 멈춘다. 시작 카메라는 아직 투어 데이터에 없어 모델 중앙(실내)에서 시작한다.
+ * 3D 투어 장면. PLY(3DGS)와 충돌 데이터 GLB를 같은 좌표계로 겹쳐 둔다. 1인칭 시점이다.
+ * - 마우스(한 손가락) 끌기는 제자리에서 좌우(yaw)·위아래(pitch)로 둘러보기다. 기울기(roll)는 항상 0이라 수평선이 유지된다.
+ * - 휠(두 손가락 벌리기)은 시야각만 바꾼다. 카메라 위치는 바뀌지 않는다.
+ * - WASD·방향키(모바일은 가상 조이패드)는 보는 방향을 바닥 평면에 내린 수평 이동, Q·E는 아래·위 이동이다.
+ * 카메라 위치는 이동 입력으로만 바뀌고, 충돌 데이터가 있으면 벽 앞에서 멈춘다.
+ * 모델은 z 위를 y 위로 돌려 놓는다(MODEL_ROTATION_X). 시작 카메라는 아직 투어 데이터에 없어 모델 중앙(실내)에서 -z 방향을 보며 시작한다.
  */
 export class ViewerEngine {
   private readonly host: HTMLElement
   private readonly keyTarget: HTMLElement | Window
   private readonly renderer: WebGLRenderer
   private readonly scene = new Scene()
-  private readonly camera = new PerspectiveCamera(60, 1, 0.01, 1000)
+  private readonly camera = new PerspectiveCamera(DEFAULT_FOV, 1, 0.01, 1000)
   private readonly clock = new Clock()
   private readonly keys = new Set<string>()
   private readonly stick = { x: 0, y: 0 }
   private spark?: SparkRenderer
   private mesh?: SplatMesh
-  private controls?: OrbitControls
   private world: CollisionWorld | null = null
   private helper?: Mesh
   private resize?: ResizeObserver
-  private readonly start = { position: new Vector3(), target: new Vector3() }
-  /** 직전 프레임의 카메라 위치. 오르빗·확대로 움직인 경로가 벽을 지나는지 확인한다. */
-  private readonly last = new Vector3()
+  private readonly start = { position: new Vector3(), yaw: 0, pitch: 0 }
+  /** 시선 각도(라디안). yaw 0은 -z 방향, 양수는 왼쪽으로 돈다. pitch 양수는 위를 본다. */
+  private yaw = 0
+  private pitch = 0
+  /** 화면을 누르고 있는 포인터의 직전 위치. 하나면 둘러보기, 둘이면 시야각 조절이다. */
+  private readonly pointers = new Map<number, { x: number, y: number }>()
+  private pinch: { distance: number, fov: number } | null = null
+  private ready = false
   private speed = 1
   private radius = 0.05
   private frame = 0
@@ -60,6 +78,16 @@ export class ViewerEngine {
     this.renderer = new WebGLRenderer()
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))
     this.scene.background = new Color('#000000')
+    // 회전 순서를 yaw → pitch로 두어 기울기 없이 둘러본다.
+    this.camera.rotation.order = 'YXZ'
+    const canvas = this.renderer.domElement
+    canvas.addEventListener('pointerdown', this.onPointerDown)
+    canvas.addEventListener('pointermove', this.onPointerMove)
+    canvas.addEventListener('pointerup', this.onPointerUp)
+    canvas.addEventListener('pointercancel', this.onPointerUp)
+    canvas.addEventListener('lostpointercapture', this.onPointerUp)
+    // 페이지 안 미리보기에서 휠이 페이지를 스크롤하지 않게 막아야 하므로 passive가 아니어야 한다.
+    canvas.addEventListener('wheel', this.onWheel, { passive: false })
     keyTarget.addEventListener('keydown', this.onKeyDown as EventListener)
     keyTarget.addEventListener('keyup', this.onKeyUp as EventListener)
     window.addEventListener('blur', this.onBlur)
@@ -74,6 +102,7 @@ export class ViewerEngine {
     this.scene.add(this.spark)
     const mesh = new SplatMesh({ stream, streamLength: ply.sizeBytes, fileName: 'room.ply', lod: false })
     this.mesh = mesh
+    mesh.rotation.x = MODEL_ROTATION_X
     this.scene.add(mesh)
     try {
       await mesh.initialized
@@ -84,25 +113,22 @@ export class ViewerEngine {
       if (this.disposed) mesh.dispose()
     }
     if (this.disposed || signal.aborted) return 'none'
-    const bounds = mesh.getBoundingBox()
+    // 경계 상자는 PLY 좌표 기준이므로 회전을 적용해 장면 좌표로 바꾼다.
+    mesh.updateMatrixWorld(true)
+    const bounds = mesh.getBoundingBox().clone().applyMatrix4(mesh.matrixWorld)
     const size = bounds.getSize(new Vector3()).length()
     if (!mesh.numSplats || !Number.isFinite(size) || size <= 0) throw new Error('표시할 수 있는 3DGS 데이터가 없습니다.')
     // 모델 크기에 맞춰 이동 속도와 충돌 반지름을 정한다. 실제 단위(미터)는 재구성 결과마다 다를 수 있다.
     this.speed = size * 0.2
     this.radius = size * 0.015
-    // 실내 투어이므로 모델 중앙에서 시작해 바로 앞을 바라본다. 시선 중심을 가까이 두어 끌기가 둘러보기처럼 느껴진다.
-    const center = bounds.getCenter(new Vector3())
-    this.start.position.copy(center)
-    this.start.target.copy(center).add(new Vector3(0, 0, -size * 0.05))
+    // PLY 원점에서 수평으로 -z 방향을 바라보며 시작한다. Nerfstudio는 촬영 카메라 위치의 평균을 원점으로 옮기므로
+    // (center_method 기본값 poses) 원점은 영상을 찍던 평균 위치·눈높이에 가깝고, 방 밖으로 튄 점의 영향을 받지 않는다.
+    // 원점이 모델 범위 밖이면 다른 방식으로 만든 PLY로 보고 경계 상자 중앙에서 시작한다.
+    const origin = mesh.localToWorld(new Vector3())
+    this.start.position.copy(bounds.containsPoint(origin) ? origin : bounds.getCenter(new Vector3()))
     this.camera.near = Math.max(0.001, size / 2000)
     this.camera.far = Math.max(100, size * 25)
-    const controls = new OrbitControls(this.camera, this.renderer.domElement)
-    controls.minDistance = size * 0.01
-    controls.maxDistance = size * 1.5
-    controls.minPolarAngle = POLAR_MARGIN
-    controls.maxPolarAngle = Math.PI - POLAR_MARGIN
-    controls.enablePan = false
-    this.controls = controls
+    this.ready = true
     this.reset()
 
     const state = collision ? await this.loadCollision(collision, signal) : 'none'
@@ -121,13 +147,14 @@ export class ViewerEngine {
     this.stick.y = y
   }
 
-  /** 처음 위치와 시선으로 되돌린다. */
+  /** 처음 위치·시선·시야각으로 되돌린다. */
   reset() {
-    if (!this.controls) return
+    if (!this.ready) return
     this.camera.position.copy(this.start.position)
-    this.controls.target.copy(this.start.target)
-    this.controls.update()
-    this.last.copy(this.camera.position)
+    this.yaw = this.start.yaw
+    this.pitch = this.start.pitch
+    this.setFov(DEFAULT_FOV)
+    this.applyLook()
   }
 
   setCollisionVisible(visible: boolean) {
@@ -141,8 +168,14 @@ export class ViewerEngine {
     this.keyTarget.removeEventListener('keyup', this.onKeyUp as EventListener)
     window.removeEventListener('blur', this.onBlur)
     if (this.keyTarget !== window) this.keyTarget.removeEventListener('focusout', this.onBlur)
+    const canvas = this.renderer.domElement
+    canvas.removeEventListener('pointerdown', this.onPointerDown)
+    canvas.removeEventListener('pointermove', this.onPointerMove)
+    canvas.removeEventListener('pointerup', this.onPointerUp)
+    canvas.removeEventListener('pointercancel', this.onPointerUp)
+    canvas.removeEventListener('lostpointercapture', this.onPointerUp)
+    canvas.removeEventListener('wheel', this.onWheel)
     this.resize?.disconnect()
-    this.controls?.dispose()
     this.renderer.setAnimationLoop(null)
     if (this.mesh?.isInitialized) this.mesh.dispose()
     this.world?.dispose()
@@ -156,7 +189,8 @@ export class ViewerEngine {
     try {
       const buffer = await readCapped(transfer, MAX_COLLISION_BYTES, signal)
       const gltf = await new GLTFLoader().parseAsync(buffer, '')
-      // PLY와 같은 좌표계를 쓰므로 변환 없이 같은 장면에 둔다. 원본 GLB 자원은 fromScene이 해제한다.
+      // PLY와 같은 좌표계이므로 PLY와 같은 회전만 준다. fromScene이 월드 좌표로 합치고 원본 GLB 자원을 해제한다.
+      gltf.scene.rotation.x = MODEL_ROTATION_X
       const world = CollisionWorld.fromScene(gltf.scene)
       if (!world) throw new Error('no triangles')
       if (this.disposed || signal.aborted) {
@@ -184,36 +218,31 @@ export class ViewerEngine {
   }
 
   private tick() {
-    const controls = this.controls
-    if (!controls) return
+    if (!this.ready) return
     const dt = Math.min(this.clock.getDelta(), 0.1)
     let right = this.stick.x
     let forward = this.stick.y
+    let vertical = 0
     for (const code of this.keys) {
       const move = MOVE_KEYS[code]
       if (move) { right += move[0]; forward += move[1] }
+      vertical += VERTICAL_KEYS[code] ?? 0
     }
     const magnitude = Math.hypot(right, forward)
     if (magnitude > 1) { right /= magnitude; forward /= magnitude }
-    if (magnitude > 0.01) {
-      const up = this.camera.up
-      // 보는 방향을 바닥 평면에 내려 앞·오른쪽을 정한다. 거의 수직으로 보면 화면 위쪽을 앞으로 쓴다.
-      let ahead = this.camera.getWorldDirection(new Vector3()).projectOnPlane(up)
-      if (ahead.lengthSq() < 1e-6) ahead = new Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion).projectOnPlane(up)
-      ahead.normalize()
-      const side = new Vector3().crossVectors(ahead, up).normalize()
+    vertical = MathUtils.clamp(vertical, -1, 1)
+    if (magnitude > 0.01 || vertical !== 0) {
+      // 앞·오른쪽은 pitch와 관계없이 yaw로만 정한다. 바닥이나 천장을 보며 걸어도 높이가 바뀌지 않는다.
+      const ahead = new Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw))
+      const side = new Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw))
       const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 2 : 1
-      const delta = ahead.multiplyScalar(forward).add(side.multiplyScalar(right)).multiplyScalar(this.speed * sprint * dt)
+      const delta = ahead.multiplyScalar(forward).add(side.multiplyScalar(right))
+      delta.y = vertical
+      delta.multiplyScalar(this.speed * sprint * dt)
       const next = this.world ? this.world.moveSphere(this.camera.position, delta, this.radius)
         : this.camera.position.clone().add(delta)
-      const moved = next.sub(this.camera.position)
-      this.camera.position.add(moved)
-      controls.target.add(moved)
-      this.last.add(moved)
+      this.camera.position.copy(next)
     }
-    controls.update()
-    if (this.world) this.keepCameraOnItsSideOfWalls(controls)
-    this.last.copy(this.camera.position)
     this.renderer.render(this.scene, this.camera)
     if (import.meta.env.DEV && ++this.frame % 10 === 0) {
       // 개발 서버의 자동 확인용. 운영 빌드에는 들어가지 않는다.
@@ -221,21 +250,69 @@ export class ViewerEngine {
     }
   }
 
-  /**
-   * 오르빗·확대로 카메라가 움직인 경로(직전 위치 → 새 위치)가 벽을 지나면 벽 앞에서 멈추고 시선을 다시 맞춘다.
-   * 시선 중심은 가구나 벽 안에 있을 수 있으므로 시선 중심이 아니라 카메라가 지나간 길을 검사한다.
-   */
-  private keepCameraOnItsSideOfWalls(controls: OrbitControls) {
-    if (!this.world) return
-    const delta = this.camera.position.clone().sub(this.last)
-    if (delta.lengthSq() < 1e-12) return
-    this.camera.position.copy(this.world.moveSphere(this.last, delta, this.radius))
-    this.camera.lookAt(controls.target)
+  private applyLook() {
+    this.pitch = MathUtils.clamp(this.pitch, -PITCH_LIMIT, PITCH_LIMIT)
+    this.camera.rotation.set(this.pitch, this.yaw, 0)
+  }
+
+  private setFov(fov: number) {
+    this.camera.fov = MathUtils.clamp(fov, MIN_FOV, MAX_FOV)
+    this.camera.updateProjectionMatrix()
+  }
+
+  /** 포인터 수가 바뀌면 두 손가락 확대의 기준 거리를 새로 잡는다. 손가락 하나를 떼도 시점이 튀지 않는다. */
+  private resetPinch() {
+    const [a, b] = [...this.pointers.values()]
+    this.pinch = a && b && this.pointers.size === 2
+      ? { distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), fov: this.camera.fov }
+      : null
+  }
+
+  private onPointerDown = (event: PointerEvent) => {
+    if (!this.ready) return
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    // 페이지 안 미리보기는 뷰어를 누르면 키 입력을 받도록 포커스를 옮긴다.
+    if (this.keyTarget instanceof HTMLElement) this.keyTarget.focus({ preventScroll: true })
+    this.renderer.domElement.setPointerCapture(event.pointerId)
+    this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    this.resetPinch()
+  }
+
+  private onPointerMove = (event: PointerEvent) => {
+    const previous = this.pointers.get(event.pointerId)
+    if (!previous) return
+    const current = { x: event.clientX, y: event.clientY }
+    this.pointers.set(event.pointerId, current)
+    if (this.pinch) {
+      const [a, b] = [...this.pointers.values()]
+      const distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))
+      // 손가락을 벌리면 확대(시야각 감소)한다.
+      this.setFov(this.pinch.fov * this.pinch.distance / distance)
+    } else if (this.pointers.size === 1) {
+      // 끈 만큼 장면이 손가락을 따라오게 돈다. 화면 높이가 시야각 하나에 해당하므로 확대하면 더 세밀하게 돈다.
+      const perPixel = MathUtils.degToRad(this.camera.fov) / Math.max(1, this.host.clientHeight)
+      this.yaw += (current.x - previous.x) * perPixel
+      this.pitch += (current.y - previous.y) * perPixel
+      this.applyLook()
+    }
+  }
+
+  private onPointerUp = (event: PointerEvent) => {
+    if (!this.pointers.delete(event.pointerId)) return
+    this.resetPinch()
+  }
+
+  private onWheel = (event: WheelEvent) => {
+    if (!this.ready) return
+    event.preventDefault()
+    // 줄 단위로 오는 휠(일부 마우스·Firefox)은 픽셀로 환산한다.
+    const pixels = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 16 : event.deltaY
+    this.setFov(this.camera.fov * Math.exp(pixels * 0.001))
   }
 
   private onKeyDown = (event: KeyboardEvent) => {
     if (event.ctrlKey || event.metaKey || event.altKey || isOtherControl(event.target, this.host)) return
-    if (MOVE_KEYS[event.code] || event.code.startsWith('Shift')) {
+    if (MOVE_KEYS[event.code] || VERTICAL_KEYS[event.code] || event.code.startsWith('Shift')) {
       this.keys.add(event.code)
       // 방향키가 화면을 스크롤하지 않게 한다. 이동 키를 받는 동안에만 막는다.
       if (event.code.startsWith('Arrow')) event.preventDefault()

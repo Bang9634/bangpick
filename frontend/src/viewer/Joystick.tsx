@@ -4,7 +4,7 @@ const RADIUS = 48
 
 /**
  * 모바일용 가상 조이패드. 받침 안에서 손잡이를 끌면 방향과 세기(-1~1)를 알린다. 손을 떼면 멈춘다.
- * 조이패드 위의 터치는 화면 회전(오르빗)으로 넘어가지 않는다.
+ * 조이패드 위의 터치는 화면 둘러보기로 넘어가지 않는다.
  */
 export function Joystick({ onMove }: { onMove: (x: number, y: number) => void }) {
   const baseRef = useRef<HTMLDivElement>(null)
