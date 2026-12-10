@@ -1,8 +1,9 @@
 import type { PublicListingDetail } from './api'
 import {
   directionBasisLabels, directionLabels, formatArea, formatFloor, heatingLabels, label,
-  moveInLabels, optionLabels, propertyTypeLabels, roomStructureLabels,
+  moveInLabels, propertyTypeLabels, roomStructureLabels,
 } from './format'
+import { ListingOptions } from './ListingOptions'
 
 const yesNo = (value: boolean | null, yes: string, no: string) => (value === null ? null : value ? yes : no)
 
@@ -52,14 +53,7 @@ export function ListingFacts({ listing }: { listing: PublicListingDetail }) {
           ))}
         </dl>
       )}
-      {l.options.length > 0 && (
-        <div>
-          <p className="mb-2 text-caption text-muted-foreground">옵션</p>
-          <ul className="flex flex-wrap gap-2" aria-label="옵션">
-            {l.options.map(code => <li key={code} className="rounded-full border px-3 py-1 text-caption">{optionLabels[code] ?? code}</li>)}
-          </ul>
-        </div>
-      )}
+      <ListingOptions options={l.options} />
     </div>
   )
 }

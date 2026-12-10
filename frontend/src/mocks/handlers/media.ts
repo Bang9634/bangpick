@@ -3,6 +3,7 @@ import type { JobDetail, JobStatus, Transfer } from '@/media/api'
 import { currentMember } from '../session'
 import { createSamplePly } from '../samplePly'
 import { sampleCollision } from '../sampleCollision'
+import { samplePhotoBytes } from '../samplePhotos'
 import { hasValidCsrf } from './auth'
 
 // contracts/README.md의 "영상·PLY 전송" 중 브라우저 API를 따른다.
@@ -145,10 +146,13 @@ export const mediaHandlers = [
     return new HttpResponse(null, { status: 200 })
   }),
 
-  http.get(`${storageOrigin}/photos/:listingId/:file`, ({ params }) => {
+  // 올린 사진이 없으면 mock 매물의 예시 사진(samplePhotos.ts)을 찾는다.
+  http.get(`${storageOrigin}/photos/:listingId/:file`, async ({ params }) => {
     const object = photoObjects.get(`${params.listingId}/${params.file}`)
-    if (!object) return new HttpResponse(null, { status: 404 })
-    return new HttpResponse(object.bytes.slice().buffer, { headers: { 'Content-Type': object.type } })
+    if (object) return new HttpResponse(object.bytes.slice().buffer, { headers: { 'Content-Type': object.type } })
+    const sample = samplePhotoBytes(String(params.listingId), String(params.file))
+    if (!sample) return new HttpResponse(null, { status: 404 })
+    return new HttpResponse((await sample).slice().buffer, { headers: { 'Content-Type': 'image/jpeg' } })
   }),
 
   http.get(`${storageOrigin}/outputs/:jobId/mock/room.ply`, () => {

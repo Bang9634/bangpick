@@ -3,6 +3,7 @@ import type { PublicListingDetail } from '@/listings/api'
 import type { AdminListing } from '@/listings/admin/api'
 import type { EditableListing, ListingJob, OwnerListing, OwnerPhoto, Tour } from '@/listings/owner/api'
 import { currentMember } from '../session'
+import { registerSamplePhoto, unregisterSamplePhoto, type SampleScene } from '../samplePhotos'
 import { hasValidCsrf } from './auth'
 import { jobsOfListing, photoObjects, setUploadCheck, statusOf, storageOrigin } from './media'
 
@@ -56,26 +57,67 @@ const now = () => new Date().toISOString()
 /**
  * 관리자 화면 확인용으로 다른 회원의 매물을 미리 넣는다. 공개 매물은 방문자 지도에도 보이고,
  * 관리자가 숨기면 지도에서 빠진다. 숨긴 매물 하나는 V11 이전처럼 사유 기록이 없다.
+ * 화면 확인용으로 입력 항목을 모두 채우고 예시 사진을 붙인다.
  */
 function seedOtherMembersListings() {
   const base = {
-    owner: 'mock-other-member', hiddenBy: null, description: '관리자 화면 확인용 mock 매물', address: '서울특별시 마포구 예시로 1',
-    addressDetail: null, buildingName: null, ...emptyDetails, transactionType: 'MONTHLY' as const,
-    depositWon: 5_000_000, monthlyRentWon: 500_000, areaM2: 20.5, propertyType: 'VILLA' as const,
-    hiddenReason: null, hiddenAt: null, createdAt: '2026-12-01T09:00:00Z', updatedAt: '2026-12-08T09:00:00Z',
+    owner: 'mock-other-member', hiddenBy: null, hiddenReason: null, hiddenAt: null,
+    createdAt: '2026-12-01T09:00:00Z', updatedAt: '2026-12-08T09:00:00Z',
   }
-  const seeds: Stored[] = [
+  const seeds: (Stored & { scenes: SampleScene[] })[] = [
     // 테스트 관리자 본인의 숨긴 매물. 등록자 화면(/my/listings)에서 숨김 사유 표시를 확인할 수 있다.
     { ...base, owner: 'mock-admin', listingId: '7b1e0000-0000-4000-8000-000000000003', status: 'HIDDEN',
-      title: '관리자 본인의 숨긴 매물', regionName: '서울 마포구 서교동', latitude: 37.5535, longitude: 126.9195,
+      title: '관리자 본인의 숨긴 매물', description: '서교동 골목 안쪽이라 조용합니다. 홍대입구역까지 걸어서 10분입니다.',
+      address: '서울특별시 마포구 예시로 3', addressDetail: '201호', buildingName: '예시하우스',
+      regionName: '서울 마포구 서교동', latitude: 37.5535, longitude: 126.9195,
+      propertyType: 'VILLA', transactionType: 'MONTHLY', roomStructure: 'SEPARATED_ONE_ROOM',
+      salePriceWon: null, depositWon: 10_000_000, monthlyRentWon: 650_000, maintenanceFeeWon: 60_000,
+      maintenanceIncluded: ['WATER', 'INTERNET'], areaM2: 24.8, supplyAreaM2: 31.2, floor: 2, totalFloors: 4,
+      roomCount: 1, bathroomCount: 1, direction: 'SE', directionBasis: 'MAIN_ROOM', approvalDate: '2016-05-20',
+      parkingAvailable: false, heatingType: 'INDIVIDUAL', moveInType: 'NEGOTIABLE', moveInDate: null,
+      minContractMonths: 12, petsAllowed: false, moveInRegistration: true, jeonseLoanAvailable: false,
+      options: ['AIR_CONDITIONER', 'REFRIGERATOR', 'WASHER', 'GAS_RANGE', 'WARDROBE', 'DOOR_SECURITY', 'INTERNET'],
       publishedTourId: null, hiddenReason: '사진과 3D 투어가 서로 다른 집입니다.\n같은 집의 사진으로 바꿔 주세요.',
-      hiddenBy: 'mock-admin', hiddenAt: '2026-12-09T09:00:00Z', updatedAt: '2026-12-09T09:00:00Z' },
+      hiddenBy: 'mock-admin', hiddenAt: '2026-12-09T09:00:00Z', updatedAt: '2026-12-09T09:00:00Z',
+      scenes: ['room', 'bath'] },
     { ...base, listingId: '7b1e0000-0000-4000-8000-000000000001', status: 'PUBLISHED', title: '합정역 신축 원룸',
-      regionName: '서울 마포구 합정동', latitude: 37.5495, longitude: 126.9135, publishedTourId: 'mock-seed-tour' },
+      description: '2024년 준공 신축입니다. 합정역 7번 출구에서 걸어서 3분이고, 붙박이 가전이 모두 새 제품입니다.',
+      address: '서울특별시 마포구 예시로 1', addressDetail: '502호', buildingName: '합정 예시빌',
+      regionName: '서울 마포구 합정동', latitude: 37.5495, longitude: 126.9135,
+      propertyType: 'VILLA', transactionType: 'MONTHLY', roomStructure: 'OPEN_ONE_ROOM',
+      salePriceWon: null, depositWon: 5_000_000, monthlyRentWon: 500_000, maintenanceFeeWon: 80_000,
+      maintenanceIncluded: ['WATER', 'INTERNET', 'TV'], areaM2: 20.5, supplyAreaM2: 27.3, floor: 5, totalFloors: 6,
+      roomCount: 1, bathroomCount: 1, direction: 'S', directionBasis: 'MAIN_ROOM', approvalDate: '2024-03-15',
+      parkingAvailable: true, heatingType: 'INDIVIDUAL', moveInType: 'DATE', moveInDate: '2027-01-02',
+      minContractMonths: 12, petsAllowed: true, moveInRegistration: true, jeonseLoanAvailable: false,
+      options: ['AIR_CONDITIONER', 'BED', 'REFRIGERATOR', 'WASHER', 'INDUCTION', 'MICROWAVE', 'WARDROBE', 'DESK',
+        'ELEVATOR', 'CCTV', 'DOOR_SECURITY', 'INTERPHONE', 'PARKING_LOT'],
+      publishedTourId: 'mock-seed-tour', scenes: ['room', 'kitchen', 'bath', 'view'] },
     { ...base, listingId: '7b1e0000-0000-4000-8000-000000000002', status: 'HIDDEN', title: '망원동 투룸',
-      regionName: '서울 마포구 망원동', latitude: 37.5565, longitude: 126.9045, publishedTourId: null },
+      description: '망원시장 근처 투룸입니다. 거실 겸 주방이 넓고 베란다가 있습니다.',
+      address: '서울특별시 마포구 예시로 2', addressDetail: '302호', buildingName: '망원 예시맨션',
+      regionName: '서울 마포구 망원동', latitude: 37.5565, longitude: 126.9045,
+      propertyType: 'APARTMENT', transactionType: 'JEONSE', roomStructure: 'TWO_ROOM',
+      salePriceWon: null, depositWon: 180_000_000, monthlyRentWon: null, maintenanceFeeWon: 110_000,
+      maintenanceIncluded: ['WATER', 'HEATING', 'CLEANING'], areaM2: 44.6, supplyAreaM2: 59.9, floor: 3, totalFloors: 5,
+      roomCount: 2, bathroomCount: 1, direction: 'SW', directionBasis: 'LIVING_ROOM', approvalDate: '2002-11-08',
+      parkingAvailable: true, heatingType: 'CENTRAL', moveInType: 'IMMEDIATE', moveInDate: null,
+      minContractMonths: 24, petsAllowed: false, moveInRegistration: true, jeonseLoanAvailable: true,
+      options: ['AIR_CONDITIONER', 'REFRIGERATOR', 'GAS_RANGE', 'VERANDA', 'INTERPHONE', 'PARKING_LOT'],
+      publishedTourId: null, scenes: ['room', 'kitchen', 'view'] },
   ]
-  for (const listing of seeds) listings.set(listing.listingId, listing)
+  for (const { scenes, ...listing } of seeds) {
+    // 계약처럼 코드 배열은 이름순으로 둔다.
+    listing.options.sort()
+    listing.maintenanceIncluded.sort()
+    listings.set(listing.listingId, listing)
+    photos.set(listing.listingId, scenes.map((scene, position) => {
+      const photoId = `5a3e0000-0000-4000-8000-1${listing.listingId.slice(-1)}00000000${String(position).padStart(2, '0')}`
+      // 크기는 그린 뒤에야 알 수 있어 대략값을 넣는다.
+      return { photoId, status: 'READY' as const, contentType: 'image/jpeg', sizeBytes: 60_000, position,
+        createdAt: listing.createdAt, file: registerSamplePhoto(listing.listingId, photoId, scene, position) }
+    }))
+  }
 }
 seedOtherMembersListings()
 
@@ -315,7 +357,10 @@ export const ownerListingHandlers = [
     const listing = auth.listing!
     if (listing.status !== 'DRAFT') return status(409)
     listing.status = 'DELETED'
-    for (const photo of photos.get(listing.listingId) ?? []) photoObjects.delete(`${listing.listingId}/${photo.file}`)
+    for (const photo of photos.get(listing.listingId) ?? []) {
+      photoObjects.delete(`${listing.listingId}/${photo.file}`)
+      unregisterSamplePhoto(listing.listingId, photo.file)
+    }
     photos.delete(listing.listingId)
     return new HttpResponse(null, { status: 204 })
   }),
@@ -379,6 +424,7 @@ export const ownerListingHandlers = [
     const photo = list.find(p => p.photoId === params.photoId)
     if (!photo) return status(404)
     photoObjects.delete(`${listingId}/${photo.file}`)
+    unregisterSamplePhoto(listingId, photo.file)
     list.splice(list.indexOf(photo), 1)
     list.filter(p => p.status === 'READY').sort((a, b) => a.position! - b.position!).forEach((p, i) => { p.position = i })
     return new HttpResponse(null, { status: 204 })
