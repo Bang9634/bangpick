@@ -26,8 +26,9 @@ function useTouchDevice() {
 }
 
 /**
- * 3D 투어 뷰어(PLY + 충돌 GLB). 데스크톱은 WASD·방향키 이동과 마우스 끌기 시점 전환, 모바일은 가상 조이패드
- * 이동과 한 손가락 끌기 시점 전환, 두 손가락 확대다. 시점 초기화로 처음 위치로 돌아간다.
+ * 3D 투어 뷰어(PLY + 충돌 GLB). 1인칭 시점이다. 데스크톱은 WASD·방향키 수평 이동, Q·E 높이 조절, 마우스 끌기
+ * 둘러보기, 휠 확대(시야각)이고, 모바일은 가상 조이패드 이동, 한 손가락 끌기 둘러보기, 두 손가락 확대다.
+ * 시점 초기화로 처음 위치·시선·시야각으로 돌아간다.
  */
 export default function TourViewer({ ply, collision = null, fill = false, ariaLabel = '3D 장면' }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -83,7 +84,7 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
   return (
     <div ref={frameRef} tabIndex={fill ? undefined : 0} aria-label={fill ? undefined : `${ariaLabel}. 누른 뒤 W A S D로 이동합니다.`}
       className={cn('relative overflow-hidden bg-black text-white outline-offset-2', fill ? 'h-full' : 'h-[clamp(250px,56vh,560px)] rounded-sm')}>
-      <div ref={hostRef} className="size-full [&_canvas]:block [&_canvas]:touch-none" role="img" aria-label={ariaLabel} />
+      <div ref={hostRef} className="size-full [&_canvas]:block [&_canvas]:touch-none [&_canvas]:cursor-grab [&_canvas]:active:cursor-grabbing" role="img" aria-label={ariaLabel} />
       {status && <p role="status" className="absolute inset-0 grid place-items-center p-6 text-center text-caption">{status}</p>}
       {ready && (
         <>
@@ -102,7 +103,7 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
           </div>
           <p className="pointer-events-none absolute right-3 bottom-3 max-w-[60%] text-right text-fine text-white/70">
             {touch ? '조이패드로 이동 · 화면을 끌어 둘러보기 · 두 손가락으로 확대'
-              : `${fill ? '' : '화면을 누른 뒤 '}W A S D·방향키로 이동(Shift는 빠르게) · 끌어서 둘러보기 · 휠로 확대`}
+              : `${fill ? '' : '화면을 누른 뒤 '}W A S D·방향키로 이동(Shift는 빠르게) · Q E로 아래·위 · 끌어서 둘러보기 · 휠로 확대`}
             {collisionState === 'failed' && <><br />이동 제한 데이터를 불러오지 못해 자유롭게 이동합니다.</>}
             {collisionState === 'none' && <><br />이동 제한 데이터가 없어 벽을 통과할 수 있습니다.</>}
           </p>
