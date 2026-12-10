@@ -18,6 +18,12 @@
 | [0014 — 동적 추출의 흐림 후보 교체와 연결성 검사](0014-blur-candidate-connectivity-guard.md) | 직접 실행·기준 결과 재사용·사용자 육안 비교 보고 | 9장 교체 후 등록 549→537장, 시간 증가·육안 개선 불명확으로 적용 보류 |
 | [0015 — Runpod 독립 재구성 환경](0015-runpod-standalone-reconstruction.md) | Historical Baseline · 로컬 GPU·Runpod 직접 실행 | RTX 4090 Pod에서 실영상 847장 중 456장 등록, 20,000스텝 학습 후 PLY 생성 및 5개 시점 렌더링 |
 | [0016 — RunPod 서비스 B00 Instrumented Baseline](0016-runpod-service-b00.md) | RunPod·OCI·브라우저 직접 실행 | 847장 중 459장 등록, 20,000회 학습, 서비스 완료·실험 증거 검증 |
+| [0017 — PLY 기반 충돌 메시 생성과 로컬 걷기 검토](0017-ply-collision-mesh-walkthrough.md) | 직접 실행·사용자 조작 보고 | 기존 PLY 6개에서 GLB 생성. 시작점·바닥·통로의 충돌 품질 한계 확인 |
+| [0018 — 블러 후보 제외 후 실내 재구성 비교](0018-blur-removal-reconstruction.md) | 직접 실행·사용자 후보 검토 보고 | 743장 중 75장 제외 후 552장 등록·PLY 생성. 이동 품질 개선은 미입증 |
+| [0019 — 충돌 메시 필터 세 가지 비교](0019-collision-filter-comparison.md) | 직접 실행 | 불투명도·크기/형태·작은 군집을 독립 비교. 메시 감소와 통로 개선을 구분 |
+| [0020 — 신규 실내 영상 재구성과 충돌 뷰어 확인](0020-new-room-reconstruction-collision.md) | 직접 실행·사용자 관찰 보고 | 1,385장 중 1,033장 등록·PLY/GLB 생성, 시작점·시선 보완 후 일부 통로 막힘 확인 |
+| [0021 — 통로 구간의 충돌 메시 보정](0021-local-passage-collision-repair.md) | 직접 실행·수동 구간 지정 | 충돌면 제거·평평한 바닥 추가로 두 지정 경로 통과 확인. 자동 통로 인식은 미구현 |
+| [0022 — 수평 좌표 이미지 후처리와 벽 추정 검토](0022-top-down-projection-cleanup.md) | 직접 실행·사용자 이미지 비교 보고 | 자동 벽 추정 보류. 고정 높이·방향의 투영 이미지에서 외부 잡점 5,646개 정리 |
 
 ## B00 Instrumented Baseline
 
