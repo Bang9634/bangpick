@@ -25,7 +25,7 @@ export function createRouter() {
         // 지도 SDK와 매물 화면은 지도에 들어올 때만 내려받는다.
         { path: 'map', lazy: { Component: async () => (await import('@/pages/MapPage')).MapPage } },
         { path: 'listings/:listingId', lazy: { Component: async () => (await import('@/pages/ListingPage')).ListingPage } },
-        // 등록자 화면. 관리자 화면은 매물 목록 API가 생기면 채운다.
+        // 등록자 화면.
         { path: 'my/listings', children: [
           { index: true, lazy: { Component: async () => (await import('@/pages/owner/MyListingsPage')).MyListingsPage } },
           { path: 'new', lazy: { Component: async () => (await import('@/pages/owner/NewListingPage')).NewListingPage } },

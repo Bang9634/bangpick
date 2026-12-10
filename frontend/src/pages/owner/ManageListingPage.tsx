@@ -36,10 +36,17 @@ function ManageListing() {
             <p className="mt-1 text-caption text-muted-foreground">마지막 수정 {formatDateTime(listing.updatedAt)}</p>
 
             {listing.status === 'HIDDEN' && (
-              <p role="status" className="mt-6 rounded-lg bg-warning/10 px-5 py-4 text-body text-warning">
-                관리자가 이 매물을 숨겼습니다. 방문자에게 보이지 않으며, 정보 수정·검수·공개를 할 수 없습니다.
-                3D 결과 보기와 진행 중인 처리는 계속됩니다.
-              </p>
+              <div role="status" className="mt-6 rounded-lg bg-warning/10 px-5 py-4 text-body text-warning">
+                <p>
+                  관리자가 {listing.hiddenAt ? `${formatDateTime(listing.hiddenAt)}에 ` : ''}이 매물을 숨겼습니다.
+                  방문자에게 보이지 않으며, 정보 수정·검수·공개를 할 수 없습니다. 3D 결과 보기와 진행 중인 처리는 계속됩니다.
+                  관리자가 숨김을 풀면 비공개 상태로 돌아가 정보를 고친 뒤 다시 공개할 수 있습니다.
+                </p>
+                {listing.hiddenReason && (
+                  <p className="mt-2"><span className="font-semibold">숨긴 이유: </span>
+                    <span className="whitespace-pre-line break-words">{listing.hiddenReason}</span></p>
+                )}
+              </div>
             )}
             <PublishCard listing={listing} />
 

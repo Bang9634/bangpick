@@ -1,5 +1,6 @@
 import { http, HttpResponse } from 'msw'
 import type { PublicListingDetail } from '@/listings/api'
+import type { AdminListing } from '@/listings/admin/api'
 import type { EditableListing, ListingJob, OwnerListing, OwnerPhoto, Tour } from '@/listings/owner/api'
 import { currentMember } from '../session'
 import { hasValidCsrf } from './auth'
@@ -8,7 +9,7 @@ import { jobsOfListing, photoObjects, setUploadCheck, statusOf, storageOrigin } 
 // contracts/README.md의 "매물과 투어 공개" 중 등록자 API를 흉내 낸다. 새로고침하면 초기화된다.
 // 투어 버전은 매물에 연결된 작업이 RESULT_READY가 되면 처음 조회할 때 PENDING으로 만든다.
 // 지운 매물은 DELETED로 남겨 두고 모든 응답에서 404로 다룬다(계약의 "매물 삭제").
-type Stored = Omit<OwnerListing, 'status'> & { status: OwnerListing['status'] | 'DELETED'; owner: string }
+type Stored = Omit<OwnerListing, 'status'> & { status: OwnerListing['status'] | 'DELETED'; owner: string; hiddenBy: string | null }
 type StoredPhoto = Omit<OwnerPhoto, 'transfer'> & { file: string }
 const photos = new Map<string, StoredPhoto[]>()
 const MAX_PHOTOS = 10
@@ -49,8 +50,34 @@ const emptyDetails = {
 
 const status = (code: number) => new HttpResponse(null, { status: code })
 const json = (body: object) => HttpResponse.json(body, { headers: noStore })
-const view = ({ owner: _owner, ...listing }: Stored): OwnerListing => listing as OwnerListing
+const view = ({ owner: _owner, hiddenBy: _hiddenBy, ...listing }: Stored): OwnerListing => listing as OwnerListing
 const now = () => new Date().toISOString()
+
+/**
+ * 관리자 화면 확인용으로 다른 회원의 매물을 미리 넣는다. 공개 매물은 방문자 지도에도 보이고,
+ * 관리자가 숨기면 지도에서 빠진다. 숨긴 매물 하나는 V11 이전처럼 사유 기록이 없다.
+ */
+function seedOtherMembersListings() {
+  const base = {
+    owner: 'mock-other-member', hiddenBy: null, description: '관리자 화면 확인용 mock 매물', address: '서울특별시 마포구 예시로 1',
+    addressDetail: null, buildingName: null, ...emptyDetails, transactionType: 'MONTHLY' as const,
+    depositWon: 5_000_000, monthlyRentWon: 500_000, areaM2: 20.5, propertyType: 'VILLA' as const,
+    hiddenReason: null, hiddenAt: null, createdAt: '2026-12-01T09:00:00Z', updatedAt: '2026-12-08T09:00:00Z',
+  }
+  const seeds: Stored[] = [
+    // 테스트 관리자 본인의 숨긴 매물. 등록자 화면(/my/listings)에서 숨김 사유 표시를 확인할 수 있다.
+    { ...base, owner: 'mock-admin', listingId: '7b1e0000-0000-4000-8000-000000000003', status: 'HIDDEN',
+      title: '관리자 본인의 숨긴 매물', regionName: '서울 마포구 서교동', latitude: 37.5535, longitude: 126.9195,
+      publishedTourId: null, hiddenReason: '사진과 3D 투어가 서로 다른 집입니다.\n같은 집의 사진으로 바꿔 주세요.',
+      hiddenBy: 'mock-admin', hiddenAt: '2026-12-09T09:00:00Z', updatedAt: '2026-12-09T09:00:00Z' },
+    { ...base, listingId: '7b1e0000-0000-4000-8000-000000000001', status: 'PUBLISHED', title: '합정역 신축 원룸',
+      regionName: '서울 마포구 합정동', latitude: 37.5495, longitude: 126.9135, publishedTourId: 'mock-seed-tour' },
+    { ...base, listingId: '7b1e0000-0000-4000-8000-000000000002', status: 'HIDDEN', title: '망원동 투룸',
+      regionName: '서울 마포구 망원동', latitude: 37.5565, longitude: 126.9045, publishedTourId: null },
+  ]
+  for (const listing of seeds) listings.set(listing.listingId, listing)
+}
+seedOtherMembersListings()
 
 /** 세션·CSRF·소유권 확인. 통과하면 회원 ID와 (있으면) 매물을 돌려준다. */
 function authorize(request: Request, listingId?: string): Response | { owner: string; listing?: Stored } {
@@ -186,9 +213,10 @@ export const ownerListingHandlers = [
     if (!validField('title', title)) return status(400)
     const time = now()
     const listing: Stored = {
-      owner: auth.owner, listingId: crypto.randomUUID(), status: 'DRAFT', title: (title as string).trim(),
+      owner: auth.owner, hiddenBy: null, listingId: crypto.randomUUID(), status: 'DRAFT', title: (title as string).trim(),
       description: null, address: null, addressDetail: null, buildingName: null, regionName: null, latitude: null,
-      longitude: null, ...emptyDetails, publishedTourId: null, createdAt: time, updatedAt: time,
+      longitude: null, ...emptyDetails, publishedTourId: null, hiddenReason: null, hiddenAt: null,
+      createdAt: time, updatedAt: time,
     }
     listings.set(listing.listingId, listing)
     return json(view(listing))
@@ -363,5 +391,69 @@ export const ownerListingHandlers = [
     if (listing.status === 'HIDDEN') return status(409)
     Object.assign(listing, { status: 'DRAFT', publishedTourId: null, updatedAt: now() })
     return json(view(listing))
+  }),
+]
+
+// 관리자 API(계약의 "매물과 투어 공개" 중 관리자 경로). 백엔드처럼 위치 정보를 빼고 거래 유형에 맞는 가격만 담는다.
+function adminView(l: Stored): AdminListing {
+  return {
+    listingId: l.listingId, status: l.status as AdminListing['status'], ownerId: l.owner, title: l.title,
+    regionName: l.regionName, propertyType: l.propertyType, transactionType: l.transactionType,
+    salePriceWon: l.transactionType === 'SALE' ? l.salePriceWon : null,
+    depositWon: l.transactionType && l.transactionType !== 'SALE' ? l.depositWon : null,
+    monthlyRentWon: l.transactionType === 'MONTHLY' || l.transactionType === 'SHORT_TERM' ? l.monthlyRentWon : null,
+    areaM2: l.areaM2, hiddenReason: l.hiddenReason, hiddenBy: l.hiddenBy,
+    hiddenAt: l.hiddenAt, createdAt: l.createdAt, updatedAt: l.updatedAt,
+  }
+}
+
+function authorizeAdmin(request: Request): Response | { admin: string } {
+  const member = currentMember()
+  const changes = request.method !== 'GET'
+  if (changes && !hasValidCsrf(request)) return status(403)
+  if (!member) return status(changes ? 403 : 401)
+  return member.role === 'ADMIN' ? { admin: member.id } : status(403)
+}
+
+export const adminListingHandlers = [
+  http.get('/api/admin/listings', ({ request }) => {
+    const auth = authorizeAdmin(request)
+    if (auth instanceof Response) return auth
+    const filter = new URL(request.url).searchParams.get('status')
+    if (filter !== null && filter !== 'PUBLISHED' && filter !== 'HIDDEN') return status(400)
+    const wanted = filter ? [filter] : ['PUBLISHED', 'HIDDEN']
+    const found = [...listings.values()].filter(l => wanted.includes(l.status))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.listingId.localeCompare(a.listingId))
+    return json({ items: found.slice(0, 200).map(adminView), hasMore: found.length > 200 })
+  }),
+
+  http.post('/api/admin/listings/:listingId/hide', async ({ request, params }) => {
+    const auth = authorizeAdmin(request)
+    if (auth instanceof Response) return auth
+    const body = await request.json().catch(() => null) as { reason?: unknown } | null
+    const reason = typeof body?.reason === 'string' ? body.reason.replaceAll('\r\n', '\n').trim() : ''
+    // 백엔드처럼 줄바꿈 외의 제어 문자와 서식 문자(BiDi 등)는 받지 않는다.
+    if (!reason || reason.length > 500 || /[^\P{Cc}\n\t]|\p{Cf}/u.test(reason)) return status(400)
+    const listing = listings.get(String(params.listingId))
+    if (!listing || listing.status === 'DELETED') return status(404)
+    if (listing.status === 'HIDDEN' && listing.hiddenReason !== null && listing.hiddenReason !== reason) return status(409)
+    if (listing.status !== 'HIDDEN' || listing.hiddenReason === null) {
+      const time = now()
+      Object.assign(listing, {
+        status: 'HIDDEN', publishedTourId: null, hiddenReason: reason, hiddenBy: auth.admin, hiddenAt: time,
+        updatedAt: time,
+      })
+    }
+    return json(adminView(listing))
+  }),
+
+  http.post('/api/admin/listings/:listingId/unhide', ({ request, params }) => {
+    const auth = authorizeAdmin(request)
+    if (auth instanceof Response) return auth
+    const listing = listings.get(String(params.listingId))
+    if (!listing || listing.status === 'DELETED') return status(404)
+    if (listing.status !== 'HIDDEN') return status(409)
+    Object.assign(listing, { status: 'DRAFT', hiddenReason: null, hiddenBy: null, hiddenAt: null, updatedAt: now() })
+    return json(adminView(listing))
   }),
 ]

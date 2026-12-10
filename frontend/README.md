@@ -35,7 +35,7 @@ npm run build
 | `/my/listings` | 내 매물 | 로그인 | 구현 |
 | `/my/listings/new` | 매물 등록 | 로그인 | 구현 |
 | `/my/listings/:listingId` | 매물 관리(정보·영상·검수·공개) | 로그인 | 구현 |
-| `/admin/listings` | 매물 숨김 관리 | 관리자 | 자리만 있음(관리자용 매물 목록 API 없음) |
+| `/admin/listings` | 매물 숨김 관리 | 관리자 | 공개·숨김 매물 목록(상태 탭), 사유를 적어 숨기기, 숨김 풀기 |
 
 로그인·관리자 확인(`src/auth/RequireMember.tsx`)은 화면 표시용이며 실제 권한은 백엔드가 검사합니다. 3D 투어는 별도 경로 없이 상세 화면의 전체 화면 오버레이로 엽니다. mock 모드에서는 `/?mockLogin=USER` 또는 `/?mockLogin=ADMIN`으로 로그인 상태를 바꿔 확인합니다.
 
@@ -97,7 +97,8 @@ Windows PowerShell에서는 `$env:VITE_API_MOCK=1; npm run dev`를 씁니다. �
 
 - **로그인.** 로그인 링크는 `/?mockLogin=USER`로 이동해 가짜 회원 세션을 만듭니다. 관리자는 주소에 `?mockLogin=ADMIN`을 붙여 엽니다. 상태는 탭의 `sessionStorage`에 남고 로그아웃하면 지워집니다.
 - **영상 전송.** 저장 확인 후 3초 동안 `QUEUED`, 8초까지 `PROCESSING`, 그 뒤 `RESULT_READY`가 됩니다. 스토리지 URL은 가짜 주소이고, 미리보기는 코드에서 만든 정육면체 PLY를 돌려줍니다. 작업 목록은 메모리에만 있어 새로고침하면 사라집니다.
-- **방문자 매물.** 서울·부산의 공개 매물 6개를 돌려줍니다. 그중 두 개는 같은 근사 위치라 지도에서 하나의 클러스터로 겹칩니다. 둘러보기는 정육면체 PLY를 엽니다.
+- **방문자 매물.** 서울·부산의 공개 매물 6개와, 다른 회원 매물로 미리 넣은 공개 매물 1개(합정역)를 돌려줍니다. 그중 두 개는 같은 근사 위치라 지도에서 하나의 클러스터로 겹칩니다. 둘러보기는 정육면체 PLY를 엽니다.
+- **관리자 매물.** `?mockLogin=ADMIN`으로 열면 `/admin/listings`에 다른 회원의 공개 매물 1개와 사유 기록이 없는(V11 이전처럼) 숨긴 매물 1개가 보입니다. 테스트 관리자 본인의 숨긴 매물 1개도 미리 넣어 두어, `/my/listings`에서 등록자 화면의 숨김 사유 표시를 확인할 수 있습니다. 숨기면 방문자 지도에서 빠집니다.
 - **새 API.** 계약을 먼저 `contracts/README.md`에 적고 `src/mocks/handlers/`에 handler를 추가한 뒤 `src/mocks/browser.ts`에 등록합니다.
 
 ## 개발용 인증 테스트
