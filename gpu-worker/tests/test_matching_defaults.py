@@ -82,6 +82,7 @@ class MatchingDefaultTests(unittest.TestCase):
 
                 def write_ply(*arguments):
                     generated.write_bytes(b"ply")
+                    generated.with_name("room.meta.json").write_text("{}", encoding="utf-8")
                     return generated
 
                 calls.train.side_effect = write_ply

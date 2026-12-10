@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26,<3",
     "opencv-python-headless>=4.10,<5",
+    "plyfile>=1.0,<2",
 ]
 
 [project.scripts]

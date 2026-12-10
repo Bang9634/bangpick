@@ -54,7 +54,9 @@ Worker 실행 환경에 `BANGPICK_API_URL`과 `BANGPICK_MEDIA_WORKER_TOKEN`을 �
 
 1. 원본 프레임 사이의 움직임을 분석해 프레임을 동적으로 선택하고, FFmpeg로 원본 해상도 JPG를 `images/`에 추출합니다.
 2. COLMAP으로 카메라 위치를 추정합니다(`colmap/`). `--matching`은 `exhaustive`(기본) 또는 `sequential`입니다.
-3. Nerfstudio `splatfacto`로 학습하고(`3dgs/`) Gaussian Splat PLY를 내보낸 뒤 출력 경로로 옮깁니다.
+3. Nerfstudio `splatfacto`로 학습하고(`3dgs/`) Gaussian Splat PLY를 내보냅니다.
+4. PLY 검증 후 학습 좌표계의 카메라 설정과 바닥 평면을 계산해 `room.meta.json`을 저장하고, PLY와 JSON을 최종 출력 폴더로 배치합니다.
+5. 같은 PLY로 `collision/room.collision.glb`를 생성합니다. 처리 명령이 성공하면 Worker가 PLY → GLB → JSON 순서로 업로드하고 완료를 보고합니다.
 
 중간 결과는 출력 PLY와 같은 점유별 폴더 `<job-id>/attempts/<lease-id>/`에 남습니다. 실행 환경의 PATH에서 `ffmpeg`, `colmap`, `ns-train`, `ns-export`를 찾을 수 있어야 하고, 3DGS 학습에는 CUDA GPU가 필요합니다. [Runpod Worker 이미지](../infra/README.md#runpod-worker-이미지)에 이 도구가 포함됩니다. 실행 예와 환경은 [실험 0003](../docs/experiments/0003-worker-queue-local-video.md)·[0004](../docs/experiments/0004-exhaustive-3dgs-viewer.md)에 있습니다.
 
@@ -64,7 +66,7 @@ COLMAP이 선택한 모델에 등록한 이미지가 100장 미만이거나 전�
 
 ### 충돌 메시 생성 함수
 
-`src/bangpick_worker/collision_mesh.py`의 `generate_collision_mesh()`는 학습된 3DGS PLY를 SplatTransform으로 복셀화하고, 충돌 판정용 삼각형 메시를 생성합니다. 반환값은 `<output_dir>/room.collision.glb`의 `Path`입니다. 현재 독립 함수로 작성했으며 `build-3d-scene` 호출·실패 보고·OCI 업로드 연결은 후속 작업입니다.
+`src/bangpick_worker/collision_mesh.py`의 `generate_collision_mesh()`는 학습된 3DGS PLY를 SplatTransform으로 복셀화하고, 충돌 판정용 삼각형 메시를 생성합니다. 반환값은 `<output_dir>/room.collision.glb`의 `Path`입니다. `build-3d-scene`에서 메타데이터 생성 후 호출하며, 실패 보고와 OCI 업로드에 연결되어 있습니다. 실행 전에 `BANGPICK_SPLAT_TRANSFORM_SCRIPT`에 SplatTransform의 `bin/cli.mjs` 경로를 설정해야 합니다.
 
 #### 실행 환경과 입력
 
@@ -118,6 +120,36 @@ GLB에는 파일 종류·버전·전체 크기를 담은 헤더, 메시 구성�
 | `COLLISION_GLB_NOT_FOUND`, `INVALID_COLLISION_GLB` | 결과 누락 또는 GLB 기본 구조 검사 실패 |
 
 PLY에 남은 노이즈는 충돌 메시에도 포함될 수 있습니다. 현재 함수는 불투명도 필터를 적용하며, 군집 제거·통로 보정·자동 시작점 생성은 포함하지 않습니다.
+
+### 장면 메타데이터와 바닥 추정
+
+`scene_metadata.py`는 학습 중 생성한 Nerfstudio 설정으로 카메라 좌표를 다시 계산하고, `floor_plane.py`는 내보낸 PLY에서 바닥 평면을 추정합니다. 설정 파일이 정리되기 전에 실행하며, PLY·충돌 GLB·메타데이터는 같은 좌표계와 스케일을 사용합니다. JSON 필드와 평면의 정의는 [메타데이터 계약](../contracts/README.md#메타데이터-파일)에 있습니다.
+
+| 결과 | 생성 규칙과 한계 |
+| --- | --- |
+| `up` | Nerfstudio의 `up` 정렬을 전제로 `[0, 0, 1]` 사용. 실제 바닥의 법선과 같다는 보장은 없음 |
+| `startCamera` | 학습에 사용한 카메라 순서의 중앙 부근에서 수평 시선을 정할 수 있는 카메라를 선택. 위치·정면 방향·원본 이미지 이름 기록. 충돌 없는 시작점이나 최적 시점을 보장하지 않음 |
+| `floor` | PLY의 가우시안 중심으로 RANSAC 후보를 찾고 인라이어에 SVD로 평면을 다시 맞춤. 충분한 지지점이 없으면 `null`로 저장하고 계속 진행 |
+
+바닥 추정에는 `plyfile>=1.0,<2`가 필요하며 Worker 패키지 의존성으로 설치됩니다. PLY의 opacity 로짓을 실제 불투명도 기준으로 비교해 0.2 초과만 사용하고, 축별 양끝 0.5%와 높이 기준 상위 65%를 제외합니다. 장면 범위 대각선의 0.004배를 거리 허용치로 사용하며, 그 두 배 크기의 복셀에 점이 3개 이상 있는 후보를 남깁니다. 원본 PLY를 삭제하거나 변형하는 처리는 아닙니다.
+
+| 추정 설정 | 현재 값과 의미 |
+| --- | --- |
+| 후보 표본 수 | 최대 20,000개, 고정 난수 시드 87 |
+| RANSAC 반복 | 400회 |
+| 최소 지지점 | 200개이면서 표본 후보의 15% 이상 |
+| 허용 기울기 | `up`과 30도 이하 |
+| 카메라 위치 조건 | 촬영 카메라의 90% 이상이 후보 평면보다 거리 허용치 이상 위에 있어야 함 |
+
+이 값들은 초기 추정 설정이며 여러 방에서 정확성을 검증한 품질 기준이 아닙니다. 낮은 가구나 재구성 왜곡을 바닥으로 잘못 판단할 수 있습니다. `Floor estimation: ...s` 로그로 소요 시간을 남기며, 대표 PLY와 다른 장면에서 기울기·시각적 정렬·실패 시 대체 동작을 최종 검증해야 합니다. 라이브러리 누락·잘못된 PLY 등 실행 오류는 `SCENE_METADATA_FAILED`로 전달하고, 바닥 후보를 찾지 못한 경우의 `floor: null`과 구분합니다.
+
+현재는 PLY 검증 → 카메라 설정·바닥 추정·JSON 저장 → 충돌 GLB 생성을 순차 실행합니다. 메타데이터와 충돌 메시의 병렬 생성은 후처리 시간이 병목으로 확인될 때 검토할 후속 보완입니다. 프론트의 바닥 정렬 적용과 top-down 좌표 이미지 생성은 이 기능에 포함하지 않습니다.
+
+메타데이터는 최종 `room.ply`와 같은 폴더의 `room.meta.json`으로 배치합니다. 수동 `upload`도 이 파일이 있으면 함께 올립니다. PLY 재업로드는 새 결과 키를 만들므로 GLB·JSON도 함께 재업로드해야 합니다. JSON 업로드까지 끝나고 완료 보고만 실패했다면 `complete`로 보고만 재시도합니다.
+
+2026-12-11 로컬 검증에서 Worker 테스트 152개 중 140개 통과·12개 건너뜀, 백엔드 77개 중 73개 통과·4개 건너뜀으로 실패·오류는 없었습니다. Worker 건너뜀은 별도 실행하는 영상·매칭·GPU 실험 11개와 POSIX 종료 검사 1개이며, 백엔드는 실제 MySQL 환경이 필요한 4개입니다. 바닥 후보 부족 시 `null`, 기울어진 합성 평면, JSON 업로드 실패·수동 재시도, 완료 시 객체 크기 확인, 결과 초기화, 미리보기·공개 투어 읽기 URL과 실패 시 권한 회수를 검사했습니다.
+
+기존 PLY 두 개에서도 바닥 추정을 실행해 후보 평면이 반환되고 원본 파일이 바뀌지 않음을 확인했습니다. 첫 장면은 보존된 입력·COLMAP 결과로 학습 당시의 파서 설정을 재구성해 카메라와 JSON을 생성했으며 약 1.34초, 다른 장면은 카메라 제약 없이 바닥 추정만 실행해 약 0.36초였습니다. 초기화·라이브러리 로딩 시간은 이 측정에서 제외했습니다. 실제 바닥과의 시각적 일치, 프론트 정렬 적용, 실제 OCI 송수신과 Linux GPU 서버 통합은 미검증입니다. 재학습은 실행하지 않았습니다.
 
 ### 움직임 기반 동적 프레임 추출
 

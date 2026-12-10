@@ -14,6 +14,7 @@ final class MediaJobRepository {
             SELECT id, owner_id, status, video_type, video_bytes, input_par_id, upload_expires,
                    lease_id, lease_expires, available_at, attempt_count, last_failure_lease_id, last_error_code,
                    result_par_id, result_key, result_bytes, collision_par_id, collision_key, collision_bytes,
+                   metadata_par_id, metadata_key, metadata_bytes,
                    listing_id, created_at
             FROM media_jobs
             """;
@@ -86,7 +87,8 @@ final class MediaJobRepository {
                     attempt_count = attempt_count + 1,
                     last_failure_lease_id = NULL,
                     result_par_id = NULL, result_key = NULL, result_bytes = NULL,
-                    collision_par_id = NULL, collision_key = NULL, collision_bytes = NULL, updated_at = ? WHERE id = ?
+                    collision_par_id = NULL, collision_key = NULL, collision_bytes = NULL,
+                    metadata_par_id = NULL, metadata_key = NULL, metadata_bytes = NULL, updated_at = ? WHERE id = ?
                 """, Status.PROCESSING.name(), leaseId.toString(), leaseExpiresAt.getEpochSecond(), nowSeconds(),
                 id.toString());
     }
@@ -109,6 +111,7 @@ final class MediaJobRepository {
                 SET status = ?, available_at = ?, lease_id = NULL, lease_expires = NULL,
                     result_par_id = NULL, result_key = NULL, result_bytes = NULL,
                     collision_par_id = NULL, collision_key = NULL, collision_bytes = NULL,
+                    metadata_par_id = NULL, metadata_key = NULL, metadata_bytes = NULL,
                     last_error_code = ?, last_failure_lease_id = ?, updated_at = ?
                 WHERE id = ? AND status = ? AND lease_id = ? AND lease_expires <= ?
                 """, nextStatus.name(), availableAt == null ? null : availableAt.getEpochSecond(),
@@ -125,11 +128,12 @@ final class MediaJobRepository {
                 leaseId.toString(), now.getEpochSecond());
     }
 
-    /** 결과 키가 바뀌므로 이전 결과에 붙은 충돌 파일 정보도 지운다. */
+    /** 결과 키가 바뀌므로 이전 충돌 파일과 메타데이터 정보도 지운다. */
     void recordResultUpload(UUID id, String resultGrantId, String resultKey, long resultBytes) {
         jdbc.update("""
                 UPDATE media_jobs SET result_par_id = ?, result_key = ?, result_bytes = ?,
-                    collision_par_id = NULL, collision_key = NULL, collision_bytes = NULL, updated_at = ?
+                    collision_par_id = NULL, collision_key = NULL, collision_bytes = NULL,
+                    metadata_par_id = NULL, metadata_key = NULL, metadata_bytes = NULL, updated_at = ?
                 WHERE id = ?
                 """, resultGrantId, resultKey, resultBytes, nowSeconds(), id.toString());
     }
@@ -137,6 +141,14 @@ final class MediaJobRepository {
     void recordCollisionUpload(UUID id, String grantId, String key, long bytes) {
         jdbc.update("""
                 UPDATE media_jobs SET collision_par_id = ?, collision_key = ?, collision_bytes = ?, updated_at = ?
+                WHERE id = ?
+                """, grantId, key, bytes, nowSeconds(), id.toString());
+    }
+
+    void recordMetadataUpload(UUID id, String grantId, String key, long bytes) {
+        jdbc.update("""
+                UPDATE media_jobs
+                SET metadata_par_id = ?, metadata_key = ?, metadata_bytes = ?, updated_at = ?
                 WHERE id = ?
                 """, grantId, key, bytes, nowSeconds(), id.toString());
     }
@@ -149,8 +161,12 @@ final class MediaJobRepository {
     }
 
     void markResultReady(UUID id) {
-        jdbc.update("UPDATE media_jobs SET status = ?, result_par_id = NULL, collision_par_id = NULL, updated_at = ? WHERE id = ?",
-                Status.RESULT_READY.name(), nowSeconds(), id.toString());
+        jdbc.update("""
+                UPDATE media_jobs
+                SET status = ?, result_par_id = NULL, collision_par_id = NULL,
+                    metadata_par_id = NULL, updated_at = ?
+                WHERE id = ?
+                """, Status.RESULT_READY.name(), nowSeconds(), id.toString());
     }
 
     private static long nowSeconds() {
@@ -177,6 +193,7 @@ final class MediaJobRepository {
                 lastFailureLeaseId == null ? null : UUID.fromString(lastFailureLeaseId), rs.getString("last_error_code"),
                 rs.getString("result_par_id"), rs.getString("result_key"), rs.getLong("result_bytes"),
                 rs.getString("collision_par_id"), rs.getString("collision_key"), rs.getObject("collision_bytes", Long.class),
+                rs.getString("metadata_par_id"), rs.getString("metadata_key"), rs.getObject("metadata_bytes", Long.class),
                 listingId == null ? null : UUID.fromString(listingId.trim()),
                 Instant.ofEpochSecond(rs.getLong("created_at")));
     }

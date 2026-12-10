@@ -16,7 +16,7 @@ from uuid import UUID
 
 from .transfers import CHUNK_SIZE, PermanentTransferError, TransferError, Transfers
 from .supervisor import ProcessStartError, local_processing_slot, renew_lease, supervise, supervise_in_slot
-
+from .scene_metadata import SceneMetadataError
 from .preprocess import PreprocessError, extract_fixed_frames, extract_frames
 from .colmap_poses import ColmapError, InsufficientRegisteredImagesError ,estimate_camera_poses
 from .train_3dgs import TrainingError, train_3dgs
@@ -161,6 +161,7 @@ def upload_ply(job_id: str, lease: str, ply: Path, transfers: Transfers) -> None
     })
     transfers.upload(grant, ply)
 
+
 def upload_collision(job_id: str, lease: str, collision: Path, transfers: Transfers) -> None:
     if not collision.is_file():
         raise TransferError("업로드할 충돌 GLB 파일을 찾을 수 없습니다")
@@ -177,6 +178,25 @@ def upload_collision(job_id: str, lease: str, collision: Path, transfers: Transf
         },
     )
     transfers.upload(grant, collision)
+
+
+def upload_metadata(job_id: str, lease: str, metadata: Path, transfers: Transfers) -> None:
+    if not metadata.is_file():
+        raise TransferError("업로드할 메타데이터 파일을 찾을 수 없습니다")
+
+    size = metadata.stat().st_size
+    if not 0 < size <= 64 * 1024:
+        raise TransferError("메타데이터가 비어 있거나 업로드 상한을 초과합니다")
+
+    grant = transfers.command(
+        job_id,
+        "metadata-upload",
+        {
+            "leaseId": lease,
+            "sizeBytes": size,
+        },
+    )
+    transfers.upload(grant, metadata)
 
 
 def complete_result(job_id: str, lease: str, transfers: Transfers) -> None:
@@ -200,6 +220,11 @@ def build_3d_scene(input_video: Path, output_ply: Path, *, matching: str = "exha
     extract_frames(input_video, images_dir)
     model_dir = estimate_camera_poses(images_dir, colmap_dir, matching=matching)
     generated_ply = train_3dgs(images_dir, model_dir, training_dir)
+
+    generated_metadata = generated_ply.with_name("room.meta.json")
+    output_metadata = output_ply.with_name("room.meta.json")
+
+    generated_metadata.rename(output_metadata)
     return generated_ply.rename(output_ply)
 
 
@@ -226,10 +251,15 @@ def build_experiment_scene(input_video, output_ply, matching, settings, experime
                                     max_iterations=settings.max_iterations, settings=settings,
                                     experiment=experiment, preserve=preserve)
         with observe(experiment, "result_publication"):
+            generated_metadata = generated.with_name("room.meta.json")
+            output_metadata = output_ply.with_name("room.meta.json")
+            
             if preserve:
                 output_ply.parent.mkdir(parents=True, exist_ok=True)
+                link_or_copy(generated_metadata, output_metadata)
                 link_or_copy(generated, output_ply)
             else:
+                generated_metadata.rename(output_metadata)
                 generated.rename(output_ply)
     return output_ply
 
@@ -383,11 +413,17 @@ def _process_claim(args, transfers, job_id, lease, source, matching, settings, e
         raise ReportedJobFailure(job_id, status, message) from error
 
     collision = output.parent / "collision" / "room.collision.glb"
+    metadata = output.with_name("room.meta.json")
+    builtin_processor = "build-3d-scene" in args.processor
     try:
         with observe(experiment, "result_upload"):
             upload_ply(job_id, lease, output, transfers)
-            if ("build-3d-scene" in args.processor or collision.exists()):
+            
+            if builtin_processor or collision.exists():
                 upload_collision(job_id, lease, collision, transfers)
+            if builtin_processor or metadata.exists():
+                upload_metadata(job_id, lease, metadata, transfers)
+
     except (TransferError, OSError):
         raise TransferError(f"Result upload for job {job_id} was not confirmed; retry upload using {output}") from None
     try:
@@ -484,10 +520,13 @@ def run(args: argparse.Namespace, transfers: Transfers) -> None:
                 candidate = (args.ply.parent / "collision" / "room.collision.glb")
                 if candidate.exists():
                     collision = candidate
-
+            
+            metadata = args.ply.with_name("room.meta.json")
             upload_ply(job_id, lease, args.ply, transfers)
             if collision is not None:
                 upload_collision(job_id, lease, collision, transfers)
+            if metadata.exists():
+                upload_metadata(job_id, lease, metadata, transfers)
         # 파일 업로드 후 완료 보고가 실패하면 complete 명령으로 이 요청만 재시도한다.
         complete_result(job_id, lease, transfers)
 
@@ -601,7 +640,7 @@ def main() -> None:
                     _run_experiment_scene(args, settings, managed, Path(input_video), output_path)
                 generate_collision_mesh(output_path, output_path.parent / "collision", splat_transform_script=script_path, node_executable=node_executable,)
 
-            except (PreprocessError, ColmapError, TrainingError, CollisionMeshError) as error:
+            except (PreprocessError, ColmapError, TrainingError, CollisionMeshError, SceneMetadataError) as error:
                 failure = {"code": error.code}
 
                 if isinstance(error, InsufficientRegisteredImagesError):

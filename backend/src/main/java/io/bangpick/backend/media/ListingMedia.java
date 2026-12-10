@@ -23,29 +23,42 @@ public class ListingMedia {
         @Override public String toString() { return "ResultLink[redacted]"; }
     }
 
-    /** 재구성 결과의 PLY와, 있으면 충돌 GLB 읽기 정보. 회수용 권한 ID를 모두 담는다. */
-    public record ResultFiles(MediaTransfer transfer, MediaTransfer collision, List<String> grantIds) {
+    /** PLY와 선택적인 충돌 GLB·메타데이터의 읽기 정보 및 회수할 권한 ID. */
+    public record ResultFiles(MediaTransfer transfer, MediaTransfer collision, MediaTransfer metadata, List<String> grantIds) {
         @Override public String toString() { return "ResultFiles[redacted]"; }
     }
 
     /**
-     * PLY와 충돌 GLB의 읽기 권한을 같은 만료 시각으로 발급한다. 둘째 발급이 실패하면 첫째를 회수한다.
+     * 결과 파일들의 읽기 권한을 같은 만료 시각으로 발급한다. 실패하면 이미 발급한 권한을 모두 회수한다.
      */
     static ResultFiles readFiles(MediaStorage storage, MediaJob job, Instant expires) {
         var ply = storage.grant(job.resultKey(), READ, expires);
         MediaTransfer collision = null;
+        MediaTransfer metadata = null;
         List<String> ids = new java.util.ArrayList<>(List.of(ply.id()));
-        if (job.collisionKey() != null) {
-            try {
+        try {
+            if (job.collisionKey() != null) {
                 var glb = storage.grant(job.collisionKey(), READ, expires);
                 ids.add(glb.id());
                 collision = new MediaTransfer(glb.url(), "GET", expires, job.collisionBytes());
-            } catch (RuntimeException failure) {
-                storage.revoke(ply.id());
-                throw failure;
             }
+            if (job.metadataKey() != null) {
+                var json = storage.grant(job.metadataKey(), READ, expires);
+                ids.add(json.id());
+                metadata = new MediaTransfer(json.url(), "GET", expires, job.metadataBytes());
+            }
+            return new ResultFiles(new MediaTransfer(ply.url(), "GET", expires, job.resultBytes()),
+                    collision, metadata, List.copyOf(ids));
+        } catch (RuntimeException failure) {
+            for (String id : ids) {
+                try {
+                    storage.revoke(id);
+                } catch (RuntimeException cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            }
+            throw failure;
         }
-        return new ResultFiles(new MediaTransfer(ply.url(), "GET", expires, job.resultBytes()), collision, List.copyOf(ids));
     }
 
     private final MediaJobRepository repository;
@@ -63,7 +76,7 @@ public class ListingMedia {
         }).toList();
     }
 
-    /** RESULT_READY 작업의 결과 파일(PLY와 충돌 GLB)에 5분 읽기 권한을 발급한다. 결과가 없으면 비어 있다. */
+    /** RESULT_READY 작업의 결과 파일들에 5분 읽기 권한을 발급한다. 결과가 없으면 비어 있다. */
     public Optional<ResultFiles> readResult(UUID jobId) {
         return repository.findById(jobId).filter(job -> job.status() == Status.RESULT_READY)
                 .map(job -> readFiles(storage, job, Instant.now().plus(READ_GRANT_DURATION)));

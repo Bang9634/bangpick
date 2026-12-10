@@ -27,7 +27,7 @@ class CollisionPipelineTests(unittest.TestCase):
         original_command = self.backend.command
 
         def command(job_id, action, payload):
-            if action == "collision-upload":
+            if action in {"collision-upload", "metadata-upload"}:
                 self.backend.actions.append((action, payload))
                 return {"sizeBytes": payload["sizeBytes"]}
             return original_command(job_id, action, payload)
@@ -51,6 +51,8 @@ class CollisionPipelineTests(unittest.TestCase):
                 "g=p.parent/'collision'/'room.collision.glb'; "
                 "g.parent.mkdir(); g.write_bytes(b'collision fixture'); "
             )
+        if builtin:
+            source += "p.with_name('room.meta.json').write_text('{}', encoding='utf-8'); "
         return [sys.executable, "-c", source, "build-3d-scene" if builtin else "external"]
 
     def actions(self):
@@ -59,8 +61,8 @@ class CollisionPipelineTests(unittest.TestCase):
     def test_queue_uploads_ply_then_collision_then_completes(self):
         result = cli.process_next(process_args(self.root, self.pair_command()), self.backend)
         self.assertEqual(result, cli.ProcessNextResult.COMPLETED)
-        self.assertEqual(self.actions(), ["claim", "heartbeat", "result-upload", "collision-upload", "result-complete"])
-        self.assertEqual([path.name for path, _ in self.uploads], ["room.ply", "room.collision.glb"])
+        self.assertEqual(self.actions(), ["claim", "heartbeat", "result-upload", "collision-upload", "metadata-upload", "result-complete"])
+        self.assertEqual([path.name for path, _ in self.uploads], ["room.ply", "room.collision.glb", "room.meta.json"])
 
     def test_external_processor_keeps_ply_only_compatibility(self):
         cli.process_next(process_args(self.root, write_result_command()), self.backend)
@@ -104,7 +106,7 @@ class CollisionPipelineTests(unittest.TestCase):
         process.assert_not_called()
         self.assertEqual(self.backend.claim_next_calls, 1)
         self.assertEqual(self.actions(), ["claim", "heartbeat", "result-upload", "collision-upload",
-                                         "result-upload", "collision-upload", "result-complete"])
+                                         "result-upload", "collision-upload", "metadata-upload", "result-complete"])
 
     def test_completion_retry_does_not_upload_files_again(self):
         self.backend.fail_completion = True

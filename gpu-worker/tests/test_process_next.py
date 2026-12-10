@@ -60,7 +60,7 @@ class Backend:
             if self.fail_heartbeat:
                 raise TransferError("Heartbeat unavailable")
             return {"leaseExpiresAt": "2026-11-19T12:00:00Z"}
-        if action in {"result-upload", "collision-upload"}:
+        if action in {"result-upload", "collision-upload", "metadata-upload"}:
             return {"sizeBytes": payload["sizeBytes"], "action": action}
         if action == "result-complete":
             if self.fail_completion:
@@ -166,15 +166,17 @@ class ProcessNextTests(unittest.TestCase):
         self.assertTrue(expected_ply.is_file(), f"결과 PLY가 없습니다: {expected_ply}")
         expected_collision = expected_ply.parent / "collision" / "room.collision.glb"
         self.assertTrue(expected_collision.is_file(), "충돌 GLB가 없습니다")
-        self.assertEqual(upload.call_count, 2)
+        expected_metadata = expected_ply.with_name("room.meta.json")
+        self.assertTrue(expected_metadata.is_file(), "메타데이터가 없습니다")
+        self.assertEqual(upload.call_count, 3)
         self.assertEqual(
             [call.args[1] for call in upload.call_args_list],
-            [expected_ply, expected_collision],
+            [expected_ply, expected_collision, expected_metadata],
         )
 
         actions = [action for action, _ in backend.actions]
         self.assertIn("heartbeat", actions)
-        self.assertEqual(actions[-3:], ["result-upload", "collision-upload", "result-complete"])
+        self.assertEqual(actions[-4:], ["result-upload", "collision-upload", "metadata-upload", "result-complete"])
         print(f"검증한 PLY: {expected_ply}")
 
 

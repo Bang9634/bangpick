@@ -22,6 +22,7 @@ class MediaJobs {
     private static final long MAX_VIDEO = 512L * 1024 * 1024;
     private static final long MAX_PLY = 256L * 1024 * 1024;
     private static final long MAX_COLLISION = 64L * 1024 * 1024;
+    private static final long MAX_METADATA = 64L * 1024;
     private static final Duration LEASE_DURATION = Duration.ofHours(6);
     private static final Duration READ_GRANT_DURATION = Duration.ofMinutes(5);
     private static final Duration WRITE_GRANT_DURATION = Duration.ofMinutes(15);
@@ -96,9 +97,12 @@ class MediaJobs {
             "COLLISION_MESH_TIMEOUT",
             "COLLISION_MESH_COMMAND_FAILED",
 
-            // 충돌 GLB 검증
+             // 충돌 GLB 검증
             "COLLISION_GLB_NOT_FOUND",
-            "INVALID_COLLISION_GLB"
+            "INVALID_COLLISION_GLB",
+
+            // 장면 메타데이터 생성
+            "SCENE_METADATA_FAILED"
     );
 
     record Upload(UUID jobId, MediaTransfer transfer) {}
@@ -167,8 +171,9 @@ class MediaJobs {
                 job.attemptCount(), waitingForRetry ? job.availableAt() : null);
     }
 
-    /** 미리보기 응답. 기존 transfer 형식에 충돌 파일 읽기 정보(collision)를 더한다. */
-    public record Preview(java.net.URI url, String method, Instant expiresAt, long sizeBytes, MediaTransfer collision) {
+    /** 미리보기 응답. 충돌 파일과 메타데이터는 저장된 경우에만 읽기 정보를 제공한다. */
+    public record Preview(java.net.URI url, String method, Instant expiresAt, long sizeBytes,
+                          MediaTransfer collision, MediaTransfer metadata) {
         @Override public String toString() { return "Preview[sizeBytes=" + sizeBytes + "]"; }
     }
 
@@ -178,7 +183,7 @@ class MediaJobs {
         // RESULT_READY는 저장 확인 상태다. 이 링크는 소유자 전용 미리보기에 쓴다.
         var files = ListingMedia.readFiles(storage, job, Instant.now().plus(READ_GRANT_DURATION));
         MediaTransfer ply = files.transfer();
-        return new Preview(ply.url(), ply.method(), ply.expiresAt(), ply.sizeBytes(), files.collision());
+        return new Preview(ply.url(), ply.method(), ply.expiresAt(), ply.sizeBytes(), files.collision(), files.metadata());
     }
 
     /** 작업 한 건을 점유하고 ID를 반환한다. 점유는 GPU 실행 시작이나 전역 GPU 용량 확보를 뜻하지 않는다. */
@@ -218,6 +223,7 @@ class MediaJobs {
         }
         storage.revoke(job.resultGrantId());
         storage.revoke(job.collisionGrantId());
+        storage.revoke(job.metadataGrantId());
         UUID lease = UUID.randomUUID();
         Instant leaseExpires = now.plus(LEASE_DURATION).truncatedTo(ChronoUnit.SECONDS);
         Claim response = inputGrant(job, lease, leaseExpires, now);
@@ -297,6 +303,7 @@ class MediaJobs {
         Instant available = retry ? retryAt(now, job.attemptCount()) : null;
         storage.revoke(job.resultGrantId());
         storage.revoke(job.collisionGrantId());
+        storage.revoke(job.metadataGrantId());
         if (repository.recordExpiredRecovery(id, lease, now, next, available) != 1) {
             throw conflict("The expired lease changed during recovery");
         }
@@ -336,8 +343,9 @@ class MediaJobs {
         requireLease(job, lease);
         requireActiveLease(job);
         storage.revoke(job.resultGrantId());
-        // 결과 키가 바뀌므로 이전 결과에 붙은 충돌 파일 쓰기 권한도 회수한다.
+        // 결과 키가 바뀌므로 이전 충돌 파일과 메타데이터의 쓰기 권한도 회수한다.
         storage.revoke(job.collisionGrantId());
+        storage.revoke(job.metadataGrantId());
         Instant writeDeadline = Instant.now().plus(WRITE_GRANT_DURATION).truncatedTo(ChronoUnit.SECONDS);
         Instant expires = writeDeadline.isBefore(job.leaseExpiresAt()) ? writeDeadline : job.leaseExpiresAt();
         // 재업로드는 새 객체 키를 사용해 이전 시도의 결과 파일과 섞이지 않게 한다.
@@ -369,6 +377,28 @@ class MediaJobs {
         return new MediaTransfer(grant.url(), "PUT", expires, bytes);
     }
 
+    /** 현재 PLY 결과에 연결할 메타 JSON의 업로드 권한을 발급함. */
+    @Transactional
+    public MediaTransfer startMetadata(UUID id, UUID lease, Long bytes) {
+        checkSize(bytes, MAX_METADATA);
+        MediaJob job = loadForUpdate(id);
+        requireLease(job, lease);
+        requireActiveLease(job);
+        if (job.resultKey() == null || !job.resultKey().endsWith("/room.ply")) {
+            throw conflict("Request a result upload grant first");
+        }
+
+        // 재발급 전에 이전 메타 업로드 권한을 회수함.
+        storage.revoke(job.metadataGrantId());
+        Instant writeDeadline = Instant.now().plus(WRITE_GRANT_DURATION).truncatedTo(ChronoUnit.SECONDS);
+        Instant expires = writeDeadline.isBefore(job.leaseExpiresAt()) ? writeDeadline : job.leaseExpiresAt();
+        String key = job.resultKey().substring(0, job.resultKey().length() - "room.ply".length())
+                + "room.meta.json";
+        var grant = storage.grant(key, WRITE, expires);
+        repository.recordMetadataUpload(id, grant.id(), key, bytes);
+        return new MediaTransfer(grant.url(), "PUT", expires, bytes);
+    }
+
     @Transactional
     public JobView finishResult(UUID id, UUID lease) {
         return finishResult(id, lease, false);
@@ -389,9 +419,11 @@ class MediaJobs {
         }
         storage.revoke(job.resultGrantId());
         storage.revoke(job.collisionGrantId());
+        storage.revoke(job.metadataGrantId());
         verifySize(job.resultKey(), job.resultBytes());
         if (skipCollision) repository.clearCollision(id);
         else if (job.collisionKey() != null) verifySize(job.collisionKey(), job.collisionBytes());
+        if (job.metadataKey() != null) verifySize(job.metadataKey(), job.metadataBytes());
         repository.markResultReady(id);
         // 같은 트랜잭션에서 투어 버전을 만든다. 완료 재보고는 위에서 먼저 반환되므로 한 번만 실행된다.
         if (job.listingId() != null) listings.resultReady(job.listingId(), id);

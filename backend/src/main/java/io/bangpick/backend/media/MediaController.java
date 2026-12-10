@@ -138,6 +138,13 @@ class MediaController {
         return noStore(jobs.startCollision(jobId, request.leaseId(), request.sizeBytes()));
     }
 
+    @PostMapping("/internal/media/jobs/{jobId}/metadata-upload")
+    ResponseEntity<MediaTransfer> metadataUpload(@RequestHeader(value = "Authorization", required = false) String token,
+                                                @PathVariable UUID jobId, @RequestBody ResultRequest request) {
+        access.requireWorker(token);
+        return noStore(jobs.startMetadata(jobId, request.leaseId(), request.sizeBytes()));
+    }
+
     private static <T> ResponseEntity<T> noStore(T body) {
         // 임시 전송 링크가 브라우저나 프록시 캐시에 남지 않게 한다.
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
