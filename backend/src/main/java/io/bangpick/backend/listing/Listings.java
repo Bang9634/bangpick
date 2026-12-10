@@ -91,7 +91,7 @@ class Listings {
         if (tour.reviewStatus() == ReviewStatus.APPROVED) return new Reviewed(tour, listing.publishedTourId());
         if (tour.reviewStatus() == ReviewStatus.REJECTED) throw conflict("A rejected tour cannot be approved");
         Instant now = now();
-        // approvedAt은 처음 승인한 시각이며 원본 보관 기한의 기준이다. 중복 승인으로 늘어나지 않는다.
+        // approvedAt은 처음 승인한 시각이다. 중복 승인으로 늘어나지 않는다.
         ListingTour approved = new ListingTour(tour.id(), tour.listingId(), tour.jobId(), ReviewStatus.APPROVED,
                 owner, now, tour.approvedAt() == null ? now : tour.approvedAt(), tour.createdAt());
         repository.updateReview(approved);
