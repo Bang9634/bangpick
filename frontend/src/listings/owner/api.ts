@@ -53,6 +53,9 @@ export type OwnerListing = ListingDetails & {
   latitude: number | null
   longitude: number | null
   publishedTourId: string | null
+  /** 관리자가 숨긴 이유와 시각. HIDDEN이 아니면 null이고, 예전에 숨긴 매물은 HIDDEN이어도 null일 수 있다. */
+  hiddenReason: string | null
+  hiddenAt: string | null
   createdAt: string
   updatedAt: string
 }

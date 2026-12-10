@@ -112,19 +112,24 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 | 등록자 | `POST /api/listings/{listingId}/tours/{tourId}/reject` | 본문 없음 | `tour` |
 | 등록자 | `POST /api/listings/{listingId}/publish` | `{tourId}` | `ownerListing` (`PUBLISHED`) |
 | 등록자 | `POST /api/listings/{listingId}/unpublish` | 본문 없음 | `ownerListing` (`DRAFT`) |
-| 관리자 | `POST /api/admin/listings/{listingId}/hide` | 본문 없음 | `{listingId, status}` (`HIDDEN`) |
-| 관리자 | `POST /api/admin/listings/{listingId}/unhide` | 본문 없음 | `{listingId, status}` (`DRAFT`) |
+| 관리자 | `GET /api/admin/listings?status=PUBLISHED\|HIDDEN` | 본문 없음 | `{items: [adminListing], hasMore}` |
+| 관리자 | `POST /api/admin/listings/{listingId}/hide` | `{reason}` | `adminListing` (`HIDDEN`) |
+| 관리자 | `POST /api/admin/listings/{listingId}/unhide` | 본문 없음 | `adminListing` (`DRAFT`) |
 | 방문자 | `GET /api/public/listings?bbox=minLng,minLat,maxLng,maxLat` | 본문 없음 | `[publicListing]` (최대 200개) |
 | 방문자 | `GET /api/public/listings/{listingId}` | 본문 없음 | `publicListingDetail` |
 | 방문자 | `POST /api/public/listings/{listingId}/tour` | 본문 없음 | `{tourId, transfer, collision}` |
 
 ### 응답 형식
 
-- `ownerListing`은 `{listingId, status, title, description, address, addressDetail, buildingName, regionName, latitude, longitude, propertyType, transactionType, roomStructure, salePriceWon, depositWon, monthlyRentWon, maintenanceFeeWon, maintenanceIncluded, areaM2, supplyAreaM2, floor, totalFloors, roomCount, bathroomCount, direction, directionBasis, approvalDate, parkingAvailable, heatingType, moveInType, moveInDate, minContractMonths, petsAllowed, moveInRegistration, jeonseLoanAvailable, options, publishedTourId, createdAt, updatedAt}`입니다. `listingId`, `status`, `publishedTourId`, 시각 필드는 수정할 수 없습니다. 상세 주소(`address`·`addressDetail`), 건물명, 정확한 좌표는 소유자 본인의 응답에만 담깁니다. 관리자 응답에도 넣지 않습니다.
+- `ownerListing`은 `{listingId, status, title, description, address, addressDetail, buildingName, regionName, latitude, longitude, propertyType, transactionType, roomStructure, salePriceWon, depositWon, monthlyRentWon, maintenanceFeeWon, maintenanceIncluded, areaM2, supplyAreaM2, floor, totalFloors, roomCount, bathroomCount, direction, directionBasis, approvalDate, parkingAvailable, heatingType, moveInType, moveInDate, minContractMonths, petsAllowed, moveInRegistration, jeonseLoanAvailable, options, publishedTourId, hiddenReason, hiddenAt, createdAt, updatedAt}`입니다. `listingId`, `status`, `publishedTourId`, `hiddenReason`, 시각 필드는 수정할 수 없습니다. `hiddenReason`·`hiddenAt`은 관리자가 숨긴 이유와 시각이며 `HIDDEN`이 아니면 `null`입니다. 숨긴 관리자의 ID는 등록자에게 보내지 않습니다. 상세 주소(`address`·`addressDetail`), 건물명, 정확한 좌표는 소유자 본인의 응답에만 담깁니다. 관리자 응답에도 넣지 않습니다.
 - 값의 규칙([결정 0011](../docs/decisions/0011-listing-details-photos-collision.md)): `null`은 미확인·미입력이고, 숫자 0과 `false`는 실제 값입니다. 금액은 원 단위 0 이상 정수, 면적은 0 초과 99999.99 이하 ㎡(소수 둘째 자리), 해당 층(`floor`)은 -10~200의 정수(지하는 음수, 0도 허용), 전체 층수(`totalFloors`)는 1~200이며 둘 다 있으면 `floor ≤ totalFloors`여야 합니다(아니면 `400`). 방·욕실 개수는 0~50, 최소 계약 기간은 1~120개월, 날짜는 `YYYY-MM-DD`입니다. `addressDetail`은 100자, `buildingName`은 100자까지입니다.
 - 코드 값: `propertyType` `APARTMENT`·`VILLA`·`HOUSE`·`OFFICETEL`, `transactionType` `SALE`·`JEONSE`·`MONTHLY`·`SHORT_TERM`, `roomStructure` `OPEN_ONE_ROOM`·`SEPARATED_ONE_ROOM`·`DUPLEX`·`TWO_ROOM`·`THREE_PLUS_ROOM`, `direction` `N`·`NE`·`E`·`SE`·`S`·`SW`·`W`·`NW`, `directionBasis` `MAIN_ROOM`·`LIVING_ROOM`·`ENTRANCE`, `heatingType` `INDIVIDUAL`·`CENTRAL`·`DISTRICT`, `moveInType` `IMMEDIATE`·`NEGOTIABLE`·`DATE`. 알 수 없는 코드는 `400`입니다. 입주 시기가 `DATE`이면 `moveInDate`가 있어야 하고(없으면 `400`), 다른 값으로 바꾸거나 지우면 `moveInDate`를 함께 지웁니다.
 - `options`와 `maintenanceIncluded`는 코드 배열이며 `PATCH`에서 배열 전체로 바꿉니다. 중복 코드는 `400`이고 응답은 코드 이름순입니다. 빈 배열은 "없음"이 아니라 "선택한 항목 없음"이고, `null`을 보내면 빈 배열과 같습니다. 옵션 코드는 `REFRIGERATOR`·`WASHER`·`AIR_CONDITIONER`·`BED`·`WARDROBE`·`DESK`·`TV`·`INDUCTION`·`GAS_RANGE`·`MICROWAVE`·`ELEVATOR`·`CCTV`·`DOOR_SECURITY`·`INTERPHONE`·`INTERNET`·`VERANDA`·`PARKING_LOT`, 관리비 포함 항목은 `WATER`·`ELECTRICITY`·`GAS`·`INTERNET`·`TV`·`CLEANING`·`HEATING`입니다.
 - 기존 매물의 이전(V8): `roomType`의 `ONE_ROOM`은 `roomCount = 1`, `TWO_ROOM`은 `roomStructure = TWO_ROOM`·`roomCount = 2`, `OFFICETEL`은 `propertyType = OFFICETEL`로 옮기고 `OTHER`는 옮기지 않습니다. 거래 유형은 월세가 0이면 `JEONSE`(이때 월세는 `null`로 지움), 0보다 크면 `MONTHLY`, 없으면 `null`입니다. 이전 후 새 공개 조건을 만족하지 못하는 공개 매물(예: 보증금·월세 0원)은 비공개(`DRAFT`)로 내리고 공개 버전 지정을 지웁니다. `roomType` 필드는 요청·응답에서 뺐습니다.
+- `adminListing`은 `{listingId, status, ownerId, title, regionName, propertyType, transactionType, salePriceWon, depositWon, monthlyRentWon, areaM2, hiddenReason, hiddenBy, hiddenAt, createdAt, updatedAt}`입니다. 가격은 `publicListing`처럼 거래 유형에 맞는 것만 담습니다. `ownerId`·`hiddenBy`는 내부 회원 ID입니다(회원 이름·이메일은 저장하지 않음). 상세 주소, 건물명, 정확한 좌표는 넣지 않습니다.
+- 관리자 목록은 `status`로 `PUBLISHED` 또는 `HIDDEN`만 고를 수 있고, 생략하면 둘 다입니다. 작성 중(`DRAFT`)·삭제(`DELETED`) 매물과 그 밖의 값은 고를 수 없습니다(`400`). `updatedAt`·`listingId` 내림차순으로 최대 200개를 `items`에 담고, 그보다 많으면 `hasMore`가 `true`입니다. 더 오래된 매물을 넘겨 보는 방법은 아직 없습니다(매물이 200개를 넘으면 커서를 추가합니다).
+- 숨김 사유(`reason`)는 앞뒤 공백을 뺀 1~500자 문자열이며, 없거나 비었거나 문자열이 아니거나 줄바꿈·탭 외의 제어 문자·서식 문자(글자 방향을 바꾸는 BiDi 문자 등)가 있으면 `400`입니다. Windows 줄바꿈(`\r\n`)은 `\n`으로 바꿔 저장합니다. 사유는 등록자에게 그대로 보이므로 신고자 정보나 내부 메모를 적지 않습니다. 숨길 때 사유·관리자·시각을 기록합니다. 이미 숨긴 매물에 같은 사유로 다시 요청하면(응답 유실 뒤 재시도) 현재 값을 돌려주고, 다른 사유면 기존 기록을 덮지 않고 `409`입니다. V11 이전에 숨겨 기록이 없는(`null`) 매물은 숨김 요청으로 기록을 채웁니다. 해제하면 세 값을 지웁니다.
+- 관리자는 숨긴 매물의 사진·3D 투어·설명을 다시 볼 수 없습니다. 해제해도 공개되지 않고 비공개(`DRAFT`)가 되어, 등록자가 고친 뒤 다시 공개해야 방문자에게 보이고 그때 관리자가 공개 화면으로 다시 확인할 수 있기 때문입니다. 관리자가 여러 명이 되거나 등록자 이의 제기를 받게 되면 관리자 단건 조회와 숨김 이력 보관을 검토합니다.
 - `ownerPhoto`는 `{photoId, status, contentType, sizeBytes, position, createdAt, transfer}`입니다. `status`는 `UPLOADING`·`READY`, `position`은 `READY` 사진의 0부터의 순서이며 0이 대표 사진이고 `UPLOADING`이면 `null`입니다. `transfer`는 `READY`일 때 5분 읽기 URL, 그 밖에는 `null`입니다. 사진 목록은 `READY`를 `position` 순으로, 이어서 `UPLOADING`을 `createdAt` 순으로 담습니다.
 - `tour`는 `{tourId, jobId, reviewStatus, createdAt, reviewedAt, approvedAt, published}`입니다. 등록자는 결과를 기존 `POST /api/media/jobs/{jobId}/preview`로 미리 봅니다.
 - `publicListing`은 `{listingId, title, regionName, approxLatitude, approxLongitude, propertyType, transactionType, roomStructure, roomCount, salePriceWon, depositWon, monthlyRentWon, areaM2}`입니다. 가격은 거래 유형에 맞는 것만 담고 나머지는 `null`입니다(매매는 매매가, 전세는 보증금, 월세·단기임대는 보증금과 월세). 저장된 다른 가격은 등록자 응답에만 남습니다.
@@ -161,7 +166,7 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 | --- | --- | --- | --- | --- | --- |
 | `DRAFT` | 허용 | 조건 충족 시 `PUBLISHED` | 현재 값 반환 | `HIDDEN` | `409` |
 | `PUBLISHED` | 허용, 공개 필수 필드 삭제는 `409` | 공개 버전 교체 | `DRAFT` | `HIDDEN` | `409` |
-| `HIDDEN` | `409` | `409` | `409` | 현재 값 반환 | `DRAFT` |
+| `HIDDEN` | `409` | `409` | `409` | 같은 사유는 현재 값, 기록이 없으면 채움, 다른 사유는 `409` | `DRAFT` |
 
 `DELETED`는 등록자 `DELETE`로만 들어가며 이후 모든 요청이 `404`입니다([매물 삭제](#매물-삭제)). 사진 업로드·순서 변경·삭제는 `DRAFT`·`PUBLISHED`에서만 허용하고 `HIDDEN`은 `409`입니다.
 

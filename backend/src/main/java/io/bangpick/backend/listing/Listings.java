@@ -27,6 +27,8 @@ import tools.jackson.databind.JsonNode;
  */
 class Listings {
     static final int MAX_PUBLIC_RESULTS = 200;
+    static final int MAX_ADMIN_RESULTS = 200;
+    static final int MAX_HIDE_REASON = 500;
     private static final BigDecimal CELL_CENTER = new BigDecimal("0.005");
     private static final java.util.regex.Pattern PLAIN_COORDINATE = java.util.regex.Pattern.compile("\\s*[+-]?\\d{1,3}(\\.\\d{1,12})?\\s*");
 
@@ -157,11 +159,36 @@ class Listings {
         return repository.findById(id).filter(listing -> listing.status() == Status.PUBLISHED).isPresent();
     }
 
+    /** 관리자 목록 한 쪽. hasMore이면 limit개 뒤에도 매물이 더 있다. */
+    record AdminPage(List<Listing> items, boolean hasMore) {}
+
+    /** 관리자 목록. status가 null이면 공개·숨김 매물을 모두 읽는다. 작성 중·삭제 매물은 고를 수 없다. */
+    public AdminPage adminList(String status) {
+        List<Status> statuses;
+        if (status == null) statuses = List.of(Status.PUBLISHED, Status.HIDDEN);
+        else if (Status.PUBLISHED.name().equals(status)) statuses = List.of(Status.PUBLISHED);
+        else if (Status.HIDDEN.name().equals(status)) statuses = List.of(Status.HIDDEN);
+        else throw badRequest("status must be PUBLISHED or HIDDEN");
+        // 하나 더 읽어 잘렸는지 판단한다.
+        List<Listing> found = repository.findByStatuses(statuses, MAX_ADMIN_RESULTS + 1);
+        boolean hasMore = found.size() > MAX_ADMIN_RESULTS;
+        return new AdminPage(hasMore ? found.subList(0, MAX_ADMIN_RESULTS) : found, hasMore);
+    }
+
+    /**
+     * 사유를 적어 숨긴다. 같은 사유로 다시 요청하면(응답 유실 뒤 재시도) 현재 값을 돌려주고, 이미 다른 사유로
+     * 숨긴 매물이면 409다. V11 이전에 숨겨 기록이 없는 매물은 이번 요청으로 기록을 채운다.
+     */
     @Transactional
-    public Listing hide(UUID id) {
+    public Listing hide(UUID id, UUID admin, String reason) {
+        String checked = requireHideReason(reason);
         Listing listing = repository.findByIdForUpdate(id).filter(Listings::notDeleted).orElseThrow(Listings::missing);
-        if (listing.status() == Status.HIDDEN) return listing;
-        return save(listing.withState(Status.HIDDEN, null));
+        if (listing.status() == Status.HIDDEN && listing.hidden() != null) {
+            if (listing.hidden().reason().equals(checked)) return listing;
+            throw conflict("The listing is already hidden with another reason");
+        }
+        Instant now = now();
+        return save(listing.hiddenBy(new Listing.Hidden(checked, admin, now)), now);
     }
 
     @Transactional
@@ -169,6 +196,21 @@ class Listings {
         Listing listing = repository.findByIdForUpdate(id).filter(Listings::notDeleted).orElseThrow(Listings::missing);
         if (listing.status() != Status.HIDDEN) throw conflict("The listing is not hidden");
         return save(listing.withState(Status.DRAFT, null));
+    }
+
+    /**
+     * 사유는 등록자 화면에 그대로 보인다. 줄바꿈·탭 외의 제어 문자와 글자 방향을 바꾸는 서식 문자(BiDi 등)는
+     * 받지 않는다. 길이는 UTF-16 단위로 세므로 DB의 문자 수 제한보다 엄격하다.
+     */
+    static String requireHideReason(String reason) {
+        // Windows 줄바꿈은 \n으로 맞춘다. 줄바꿈·탭 외의 제어 문자는 받지 않는다.
+        String stripped = reason == null ? "" : reason.replace("\r\n", "\n").strip();
+        if (stripped.isEmpty()) throw badRequest("Give a reason for hiding the listing");
+        if (stripped.length() > MAX_HIDE_REASON) throw badRequest("The reason must be at most 500 characters");
+        boolean unsafe = stripped.codePoints().anyMatch(c -> c != '\n' && c != '\t'
+                && (Character.getType(c) == Character.CONTROL || Character.getType(c) == Character.FORMAT));
+        if (unsafe) throw badRequest("The reason contains control or formatting characters");
+        return stripped;
     }
 
     /** bbox는 minLng,minLat,maxLng,maxLat이다. 날짜 변경선을 넘는 범위는 지원하지 않는다. */
@@ -241,7 +283,11 @@ class Listings {
     }
 
     private Listing save(Listing listing) {
-        repository.update(listing, Instant.now());
+        return save(listing, Instant.now());
+    }
+
+    private Listing save(Listing listing, Instant now) {
+        repository.update(listing, now);
         return repository.findById(listing.id()).orElseThrow();
     }
 
@@ -257,7 +303,8 @@ class Listings {
     private static Listing withApproximateLocation(Listing l) {
         return new Listing(l.id(), l.ownerId(), l.status(), l.title(), l.description(), l.address(), l.addressDetail(),
                 l.buildingName(), l.regionName(), l.latitude(), l.longitude(), approximate(l.latitude(), 90),
-                approximate(l.longitude(), 180), l.details(), l.publishedTourId(), l.createdAt(), l.updatedAt());
+                approximate(l.longitude(), 180), l.details(), l.publishedTourId(), l.hidden(), l.createdAt(),
+                l.updatedAt());
     }
 
     /** 0.01° 격자 칸의 중심. 같은 칸의 매물은 정확한 좌표와 관계없이 같은 값을 갖는다. */

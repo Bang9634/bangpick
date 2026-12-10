@@ -80,6 +80,8 @@ function useListingResult(listingId: string) {
     void queryClient.invalidateQueries({ queryKey: ownerKeys.tours(listingId) })
     void queryClient.invalidateQueries({ queryKey: ['public-listings'] })
     void queryClient.invalidateQueries({ queryKey: ['public-listing', listingId] })
+    // 관리자가 자기 매물을 공개·수정하면 관리자 목록도 바뀐다.
+    void queryClient.invalidateQueries({ queryKey: ['admin-listings'] })
   }
 }
 

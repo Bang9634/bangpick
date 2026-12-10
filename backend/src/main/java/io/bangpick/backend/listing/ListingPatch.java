@@ -124,7 +124,7 @@ final class ListingPatch {
                 options);
         return new Listing(l.id(), l.ownerId(), l.status(), title, description, address, addressDetail, buildingName,
                 regionName, latitude, longitude, l.approxLatitude(), l.approxLongitude(), details, l.publishedTourId(),
-                l.createdAt(), l.updatedAt());
+                l.hidden(), l.createdAt(), l.updatedAt());
     }
 
     static String requireTitle(String title) {

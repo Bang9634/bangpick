@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
@@ -35,11 +36,13 @@ class ListingController {
     record OwnerListing(UUID listingId, Listing.Status status, String title, String description, String address,
                         String addressDetail, String buildingName, String regionName, BigDecimal latitude,
                         BigDecimal longitude, @JsonUnwrapped Listing.Details details, UUID publishedTourId,
-                        Instant createdAt, Instant updatedAt) {
+                        String hiddenReason, Instant hiddenAt, Instant createdAt, Instant updatedAt) {
+        /** 숨김 사유·시각은 담고 숨긴 관리자 ID는 담지 않는다. */
         static OwnerListing of(Listing l) {
+            Listing.Hidden h = l.hidden();
             return new OwnerListing(l.id(), l.status(), l.title(), l.description(), l.address(), l.addressDetail(),
                     l.buildingName(), l.regionName(), l.latitude(), l.longitude(), l.details(), l.publishedTourId(),
-                    l.createdAt(), l.updatedAt());
+                    h == null ? null : h.reason(), h == null ? null : h.at(), l.createdAt(), l.updatedAt());
         }
     }
     record TourView(UUID tourId, UUID jobId, ListingTour.ReviewStatus reviewStatus, Instant createdAt,
@@ -60,8 +63,24 @@ class ListingController {
                     view.transfer());
         }
     }
-    /** 관리자에게는 상태만 돌려준다. 관리자 응답에도 위치 정보를 넣지 않는다. */
-    record AdminListing(UUID listingId, Listing.Status status) {}
+    /**
+     * 관리자 응답. 상세 주소·건물명·정확한 좌표는 넣지 않는다. 가격은 방문자처럼 거래 유형에 맞는 것만 담는다.
+     * ownerId·hiddenBy는 내부 회원 ID다(회원 이름·이메일은 저장하지 않는다).
+     */
+    record AdminListing(UUID listingId, Listing.Status status, UUID ownerId, String title, String regionName,
+                        Listing.PropertyType propertyType, Listing.TransactionType transactionType,
+                        Long salePriceWon, Long depositWon, Long monthlyRentWon, BigDecimal areaM2,
+                        String hiddenReason, UUID hiddenBy, Instant hiddenAt,
+                        Instant createdAt, Instant updatedAt) {
+        static AdminListing of(Listing l) {
+            Listing.Details d = l.details();
+            Listing.Hidden h = l.hidden();
+            return new AdminListing(l.id(), l.status(), l.ownerId(), l.title(), l.regionName(), d.propertyType(),
+                    d.transactionType(), d.publicSalePrice(), d.publicDeposit(), d.publicMonthlyRent(), d.areaM2(),
+                    h == null ? null : h.reason(), h == null ? null : h.by(),
+                    h == null ? null : h.at(), l.createdAt(), l.updatedAt());
+        }
+    }
 
     private final Listings listings;
     private final ListingPhotos photos;
@@ -170,16 +189,26 @@ class ListingController {
         return noStore(OwnerListing.of(listings.unpublish(member(principal), listingId)));
     }
 
+    record AdminPage(List<AdminListing> items, boolean hasMore) {}
+
+    @GetMapping("/admin/listings")
+    ResponseEntity<AdminPage> adminList(@RequestParam(required = false) String status) {
+        var page = listings.adminList(status);
+        return noStore(new AdminPage(page.items().stream().map(AdminListing::of).toList(), page.hasMore()));
+    }
+
     @PostMapping("/admin/listings/{listingId}/hide")
-    ResponseEntity<AdminListing> hide(@PathVariable UUID listingId) {
-        var listing = listings.hide(listingId);
-        return noStore(new AdminListing(listing.id(), listing.status()));
+    ResponseEntity<AdminListing> hide(@AuthenticationPrincipal MemberPrincipal principal,
+                                      @PathVariable UUID listingId, @RequestBody JsonNode body) {
+        // 숫자·불리언을 문자열로 바꿔 받지 않도록 문자열만 사유로 인정한다.
+        JsonNode reason = body == null ? null : body.get("reason");
+        String text = reason != null && reason.isString() ? reason.asString() : null;
+        return noStore(AdminListing.of(listings.hide(listingId, member(principal), text)));
     }
 
     @PostMapping("/admin/listings/{listingId}/unhide")
     ResponseEntity<AdminListing> unhide(@PathVariable UUID listingId) {
-        var listing = listings.unhide(listingId);
-        return noStore(new AdminListing(listing.id(), listing.status()));
+        return noStore(AdminListing.of(listings.unhide(listingId)));
     }
 
     private static UUID member(MemberPrincipal principal) {

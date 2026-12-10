@@ -20,7 +20,8 @@ final class ListingRepository {
                    room_structure, sale_price_won, deposit_won, monthly_rent_won, maintenance_fee_won, area_m2,
                    supply_area_m2, floor_number, total_floors, room_count, bathroom_count, direction, direction_basis,
                    approval_date, parking_available, heating_type, move_in_type, move_in_date, min_contract_months,
-                   pets_allowed, move_in_registration, jeonse_loan_available, published_tour_id, created_at, updated_at
+                   pets_allowed, move_in_registration, jeonse_loan_available, published_tour_id, hidden_reason,
+                   hidden_by, hidden_at, created_at, updated_at
             FROM listings
             """;
     private static final String SELECT_TOUR = """
@@ -74,6 +75,18 @@ final class ListingRepository {
                 minLat, maxLat, minLng, maxLng, limit);
     }
 
+    /**
+     * 관리자 목록. 최근 수정 순으로 limit개까지 읽는다. 목록 화면은 옵션·관리비 포함 항목을 쓰지 않으므로
+     * 읽지 않는다(빈 목록).
+     */
+    List<Listing> findByStatuses(List<Listing.Status> statuses, int limit) {
+        String marks = String.join(", ", java.util.Collections.nCopies(statuses.size(), "?"));
+        List<Object> args = new ArrayList<>(statuses.stream().map(Enum::name).toList());
+        args.add(limit);
+        return jdbc.query(SELECT_LISTING + "WHERE status IN (" + marks + ") ORDER BY updated_at DESC, id DESC LIMIT ?",
+                ListingRepository::readListing, args.toArray());
+    }
+
     Optional<PublishedTour> findPublishedTour(UUID listingId) {
         return jdbc.query("""
                 SELECT t.id, t.job_id FROM listings l
@@ -93,7 +106,8 @@ final class ListingRepository {
                     supply_area_m2 = ?, floor_number = ?, total_floors = ?, room_count = ?, bathroom_count = ?,
                     direction = ?, direction_basis = ?, approval_date = ?, parking_available = ?, heating_type = ?,
                     move_in_type = ?, move_in_date = ?, min_contract_months = ?, pets_allowed = ?,
-                    move_in_registration = ?, jeonse_loan_available = ?, published_tour_id = ?, updated_at = ?
+                    move_in_registration = ?, jeonse_loan_available = ?, published_tour_id = ?, hidden_reason = ?,
+                    hidden_by = ?, hidden_at = ?, updated_at = ?
                 WHERE id = ?
                 """, l.status().name(), l.title(), l.description(), l.address(), l.addressDetail(), l.buildingName(),
                 l.regionName(), l.latitude(), l.longitude(), l.approxLatitude(), l.approxLongitude(),
@@ -102,8 +116,10 @@ final class ListingRepository {
                 d.totalFloors(), d.roomCount(), d.bathroomCount(), name(d.direction()), name(d.directionBasis()),
                 d.approvalDate(), d.parkingAvailable(), name(d.heatingType()), name(d.moveInType()), d.moveInDate(),
                 d.minContractMonths(), d.petsAllowed(), d.moveInRegistration(), d.jeonseLoanAvailable(),
-                l.publishedTourId() == null ? null : l.publishedTourId().toString(), now.getEpochSecond(),
-                l.id().toString());
+                l.publishedTourId() == null ? null : l.publishedTourId().toString(),
+                l.hidden() == null ? null : l.hidden().reason(),
+                l.hidden() == null || l.hidden().by() == null ? null : l.hidden().by().toString(),
+                l.hidden() == null ? null : seconds(l.hidden().at()), now.getEpochSecond(), l.id().toString());
     }
 
     /** 옵션·관리비 포함 항목을 통째로 바꾼다. 매물 행을 잠근 트랜잭션 안에서 호출한다. */
@@ -203,7 +219,15 @@ final class ListingRepository {
                 rs.getString("address_detail"), rs.getString("building_name"), rs.getString("region_name"),
                 rs.getBigDecimal("latitude"), rs.getBigDecimal("longitude"),
                 rs.getBigDecimal("approx_latitude"), rs.getBigDecimal("approx_longitude"), details,
-                uuid(rs, "published_tour_id"), instant(rs, "created_at"), instant(rs, "updated_at"));
+                uuid(rs, "published_tour_id"), readHidden(rs), instant(rs, "created_at"), instant(rs, "updated_at"));
+    }
+
+    /** V11 이전에 숨긴 매물은 기록이 없다. 세 값이 모두 NULL이면 기록 없음으로 본다. */
+    private static Listing.Hidden readHidden(ResultSet rs) throws SQLException {
+        String reason = rs.getString("hidden_reason");
+        UUID by = uuid(rs, "hidden_by");
+        Instant at = instant(rs, "hidden_at");
+        return reason == null && by == null && at == null ? null : new Listing.Hidden(reason, by, at);
     }
 
     private static <E extends Enum<E>> E code(ResultSet rs, String column, Class<E> type) throws SQLException {

@@ -13,7 +13,13 @@ import java.util.UUID;
 record Listing(UUID id, UUID ownerId, Status status, String title, String description, String address,
                String addressDetail, String buildingName, String regionName, BigDecimal latitude,
                BigDecimal longitude, BigDecimal approxLatitude, BigDecimal approxLongitude, Details details,
-               UUID publishedTourId, Instant createdAt, Instant updatedAt) {
+               UUID publishedTourId, Hidden hidden, Instant createdAt, Instant updatedAt) {
+    /**
+     * 관리자 숨김 기록. HIDDEN 상태에서만 있고 다른 상태에서는 null이다.
+     * V11 이전에 숨긴 매물은 HIDDEN이어도 null일 수 있다. 숨긴 관리자 ID는 등록자에게 보내지 않는다.
+     */
+    record Hidden(String reason, UUID by, Instant at) {}
+
     /** DELETED는 등록자가 지운 매물이며 모든 매물 API에서 없는 것으로 다룬다. */
     enum Status { DRAFT, PUBLISHED, HIDDEN, DELETED }
     enum PropertyType { APARTMENT, VILLA, HOUSE, OFFICETEL }
@@ -73,14 +79,23 @@ record Listing(UUID id, UUID ownerId, Status status, String title, String descri
                 && latitude != null && longitude != null && details.hasPrice();
     }
 
+    /** 상태를 바꾼다. 숨김 기록은 지우므로 숨길 때는 {@link #hiddenBy}를 쓴다. */
     Listing withState(Status status, UUID publishedTourId) {
         return new Listing(id, ownerId, status, title, description, address, addressDetail, buildingName, regionName,
-                latitude, longitude, approxLatitude, approxLongitude, details, publishedTourId, createdAt, updatedAt);
+                latitude, longitude, approxLatitude, approxLongitude, details, publishedTourId, null, createdAt,
+                updatedAt);
+    }
+
+    Listing hiddenBy(Hidden record) {
+        return new Listing(id, ownerId, Status.HIDDEN, title, description, address, addressDetail, buildingName,
+                regionName, latitude, longitude, approxLatitude, approxLongitude, details, null, record, createdAt,
+                updatedAt);
     }
 
     Listing withDetails(Details details) {
         return new Listing(id, ownerId, status, title, description, address, addressDetail, buildingName, regionName,
-                latitude, longitude, approxLatitude, approxLongitude, details, publishedTourId, createdAt, updatedAt);
+                latitude, longitude, approxLatitude, approxLongitude, details, publishedTourId, hidden, createdAt,
+                updatedAt);
     }
 
     @Override public String toString() { return "Listing[id=" + id + ", status=" + status + "]"; }
