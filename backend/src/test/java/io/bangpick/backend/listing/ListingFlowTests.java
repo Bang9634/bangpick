@@ -86,7 +86,7 @@ class ListingFlowTests {
         JsonNode approved = call(200, post("/api/listings/" + listing + "/tours/" + tour + "/approve").with(csrf()), owner);
         assertThat(approved.path("reviewStatus").asString()).isEqualTo("APPROVED");
         String approvedAt = approved.path("approvedAt").asString();
-        // 중복 승인은 원본 보관 기한의 기준 시각을 바꾸지 않는다.
+        // 중복 승인은 처음 승인한 시각을 바꾸지 않는다.
         assertThat(call(200, post("/api/listings/" + listing + "/tours/" + tour + "/approve").with(csrf()), owner)
                 .path("approvedAt").asString()).isEqualTo(approvedAt);
 
