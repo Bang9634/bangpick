@@ -1,8 +1,10 @@
-import { Box, QuestionMark, RotateCcw, X } from 'lucide-react'
+import { Box, RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { cn } from '@/lib/utils'
 import type { Transfer } from '@/media/api'
 import { ViewerEngine, type CollisionState } from './engine'
+import { glass } from './glass'
+import { GlassGuide } from './GlassGuide'
 import { Joystick } from './Joystick'
 
 type Props = {
@@ -13,13 +15,6 @@ type Props = {
   fill?: boolean
   ariaLabel?: string
 }
-
-/**
- * 화면 위 조작 요소의 유리 받침. 장면이 흰 벽이든 어두운 곳이든 읽히도록 밝은 반투명 면에 뒤 장면을 흐리게
- * 비추고 어두운 글씨를 쓴다. 테두리 위쪽의 밝은 선은 유리 가장자리 반사다(그림자는 쓰지 않는다, DESIGN.md).
- */
-const glass = 'border border-white/50 bg-white/55 text-ink backdrop-blur-xl backdrop-saturate-150 '
-  + 'shadow-[inset_0_1px_0_rgb(255_255_255/0.7),inset_0_0_0_0.5px_rgb(0_0_0/0.08)] hover:bg-white/70'
 
 const coarse = '(pointer: coarse)'
 const subscribe = (change: () => void) => {
@@ -44,8 +39,6 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
   const [status, setStatus] = useState('3D 장면을 내려받고 있습니다…')
   const [collisionState, setCollisionState] = useState<CollisionState>('none')
   const [showCollision, setShowCollision] = useState(false)
-  /** 조작 안내는 처음에 펼쳐 두고, 누르면 ? 버튼으로 접힌다. 자동으로 접지 않는다. */
-  const [guideOpen, setGuideOpen] = useState(true)
   const touch = useTouchDevice()
 
   useEffect(() => {
@@ -118,23 +111,7 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
           {/* 터치 기기는 왼쪽 아래 조이패드(왼쪽 여백 + 지름 8rem)와 겹치지 않도록 안내 폭을 그만큼 줄인다. */}
           <div className={cn('absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] flex justify-end',
             touch ? 'max-w-[calc(100%-11rem)]' : 'max-w-[min(70%,24rem)]')}>
-            {/* 같은 버튼이 펼친 안내와 접힌 ? 버튼을 오가므로 눌러도 포커스가 유지된다. */}
-            <button type="button" aria-expanded={guideOpen} onClick={() => setGuideOpen(open => !open)}
-              aria-label={guideOpen ? undefined : '조작 안내 펼치기'}
-              className={cn(glass, guideOpen
-                ? 'relative rounded-2xl py-2.5 pr-8 pl-3.5 text-left text-fine'
-                : 'grid size-11 place-items-center rounded-full')}>
-              {guideOpen ? (
-                <>
-                  <span className="sr-only">조작 안내 접기. </span>
-                  <ul className="space-y-0.5">
-                    {guide.map(line => <li key={line}>{line}</li>)}
-                  </ul>
-                  {collisionNote && <p className="mt-1.5 border-t border-ink/10 pt-1.5 text-ink/70">{collisionNote}</p>}
-                  <X aria-hidden className="absolute top-2.5 right-2.5 size-3.5 text-ink/60" />
-                </>
-              ) : <QuestionMark aria-hidden className="size-5" />}
-            </button>
+            <GlassGuide lines={guide} note={collisionNote} />
           </div>
           {touch && (
             <div className="absolute bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-[max(1.5rem,env(safe-area-inset-left))]">
