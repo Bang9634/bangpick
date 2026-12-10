@@ -20,6 +20,7 @@ from .supervisor import ProcessStartError, local_processing_slot, renew_lease, s
 from .preprocess import PreprocessError, extract_fixed_frames, extract_frames
 from .colmap_poses import ColmapError, InsufficientRegisteredImagesError ,estimate_camera_poses
 from .train_3dgs import TrainingError, train_3dgs
+from .collision_mesh import CollisionMeshError, generate_collision_mesh, resolve_collision_tools
 from .experiment import ATTEMPT_ENV, CONFIG_ENV, SETTINGS_ENV, Experiment, link_or_copy, observe
 from .experiment_config import ExperimentConfigError, ExperimentSettings, processor_matching, resolve_matching
 from .experiment_evidence import SHA256_PATTERN, collect, record_environment, verify
@@ -160,6 +161,23 @@ def upload_ply(job_id: str, lease: str, ply: Path, transfers: Transfers) -> None
     })
     transfers.upload(grant, ply)
 
+def upload_collision(job_id: str, lease: str, collision: Path, transfers: Transfers) -> None:
+    if not collision.is_file():
+        raise TransferError("업로드할 충돌 GLB 파일을 찾을 수 없습니다")
+
+    size = collision.stat().st_size
+    if not 0 < size <= 64 * CHUNK_SIZE:
+        raise TransferError("충돌 GLB가 비어 있거나 업로드 상한 초과합니다")    
+    grant = transfers.command(
+        job_id,
+        "collision-upload",
+        {
+            "leaseId": lease,
+            "sizeBytes": size,
+        },
+    )
+    transfers.upload(grant, collision)
+
 
 def complete_result(job_id: str, lease: str, transfers: Transfers) -> None:
     completed = transfers.command(job_id, "result-complete", {"leaseId": lease})
@@ -169,7 +187,8 @@ def complete_result(job_id: str, lease: str, transfers: Transfers) -> None:
 
 
 def build_3d_scene(input_video: Path, output_ply: Path, *, matching: str = "exhaustive") -> Path:
-    """영상에서 프레임을 추출하고 COLMAP로 촬영 위치와 방향을 추정한 뒤 3DGS로 학습하여 PLY 파일경로를 반환"""
+    """영상에서 프레임을 추출하고 COLMAP 카메라 추정과 3DGS 학습을 거쳐 PLY 경로를 반환함."""
+
     if output_ply.exists():
         raise FileExistsError(f"PLY 출력 파일이 이미 존재합니다: {output_ply}")
     
@@ -362,9 +381,13 @@ def _process_claim(args, transfers, job_id, lease, source, matching, settings, e
             status = report_failure(transfers, job_id, lease, "processing-failed", retryable=False)
         message = str(error) if isinstance(error, TransferError) else "Could not read the PLY result"
         raise ReportedJobFailure(job_id, status, message) from error
+
+    collision = output.parent / "collision" / "room.collision.glb"
     try:
         with observe(experiment, "result_upload"):
             upload_ply(job_id, lease, output, transfers)
+            if ("build-3d-scene" in args.processor or collision.exists()):
+                upload_collision(job_id, lease, collision, transfers)
     except (TransferError, OSError):
         raise TransferError(f"Result upload for job {job_id} was not confirmed; retry upload using {output}") from None
     try:
@@ -456,7 +479,15 @@ def run(args: argparse.Namespace, transfers: Transfers) -> None:
         return
     with local_processing_slot(args.work_dir):
         if args.action == "upload":
+            collision = getattr(args, "collision", None)
+            if collision is None:
+                candidate = (args.ply.parent / "collision" / "room.collision.glb")
+                if candidate.exists():
+                    collision = candidate
+
             upload_ply(job_id, lease, args.ply, transfers)
+            if collision is not None:
+                upload_collision(job_id, lease, collision, transfers)
         # 파일 업로드 후 완료 보고가 실패하면 complete 명령으로 이 요청만 재시도한다.
         complete_result(job_id, lease, transfers)
 
@@ -481,6 +512,7 @@ def main() -> None:
         command.add_argument("--work-dir", required=True, type=Path)
         if action == "upload":
             command.add_argument("ply", type=Path)
+            command.add_argument("--collision", type=Path, help="Collision GLB to upload with the PLY")
         if action == "download":
             command.add_argument("--new-lease", action="store_true",
                                  help="Claim a queued job again and replace the saved lease")
@@ -544,6 +576,7 @@ def main() -> None:
             explicit = processor_matching(args.processor)
             resolve_matching(False, None, explicit, settings.matching)
             args.experiment_settings = settings
+
         if args.action == "build-3d-scene":
             input_video = os.getenv("BANGPICK_INPUT_VIDEO")
             output_ply = os.getenv("BANGPICK_OUTPUT_PLY")
@@ -552,15 +585,24 @@ def main() -> None:
                 parser.error("BANGPICK_INPUT_VIDEO and BANGPICK_OUTPUT_PLY environment variables must be set for build-3d-scene")
             
             try:
+                script = os.getenv("BANGPICK_SPLAT_TRANSFORM_SCRIPT")
+                if not script:
+                    raise CollisionMeshError("BANGPICK_SPLAT_TRANSFORM_SCRIPT "
+                                             "환경변수에 SplatTransform 실행 스크립트 "
+                                             "경로를 설정해야 합니다",
+                                             code="SPLAT_TRANSFORM_NOT_FOUND")
+
+                script_path, node_executable = resolve_collision_tools(Path(script))
+                output_path = Path(output_ply)
+
                 if not settings:
                     build_3d_scene(Path(input_video), Path(output_ply), matching=args.matching or "exhaustive")
                 else:
-                    _run_experiment_scene(args, settings, managed, Path(input_video), Path(output_ply))
+                    _run_experiment_scene(args, settings, managed, Path(input_video), output_path)
+                generate_collision_mesh(output_path, output_path.parent / "collision", splat_transform_script=script_path, node_executable=node_executable,)
 
-            except (PreprocessError, ColmapError, TrainingError) as error:
-                failure = {
-                    "code": error.code,
-                }
+            except (PreprocessError, ColmapError, TrainingError, CollisionMeshError) as error:
+                failure = {"code": error.code}
 
                 if isinstance(error, InsufficientRegisteredImagesError):
                     failure.update({
