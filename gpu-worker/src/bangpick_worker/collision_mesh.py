@@ -17,6 +17,20 @@ class CollisionMeshError(Exception):
         self.code = code
 
 
+def resolve_collision_tools(splat_transform_script: Path, node_executable: str = "node") -> tuple[Path, str]:
+    """SplatTransform 스크립트와 Node.js를 확인하고 실행 경로를 반환함."""
+    script = splat_transform_script.resolve()
+
+    if not script.is_file():
+        raise CollisionMeshError("SplatTransform 실행 스크립트를 찾을 수 없습니다", code="SPLAT_TRANSFORM_NOT_FOUND")
+
+    node = shutil.which(node_executable)
+    if node is None:
+        raise CollisionMeshError("Node.js 실행 파일을 찾을 수 없습니다", code="NODE_NOT_FOUND")
+
+    return script, node
+
+
 def _validate_collision_glb(path: Path) -> None:
     
     if not path.is_file():
@@ -99,8 +113,9 @@ def generate_collision_mesh(ply_path: Path, output_dir: Path, *, splat_transform
         raise CollisionMeshError("복셀 크기와 제한 시간은 양수, 불투명도 기준은 0 이상 1 미만이어야 합니다", code="INVALID_COLLISION_SETTINGS")
 
     ply_path = ply_path.resolve()
-    splat_transform_script = splat_transform_script.resolve()
     output_dir = output_dir.resolve()
+    splat_transform_script, node = resolve_collision_tools(splat_transform_script, node_executable)
+
     if not ply_path.is_file():
         raise CollisionMeshError("입력 PLY가 없습니다", code="COLLISION_PLY_NOT_FOUND")
     with ply_path.open("rb") as file:
@@ -108,13 +123,6 @@ def generate_collision_mesh(ply_path: Path, output_dir: Path, *, splat_transform
             raise CollisionMeshError("입력 파일이 PLY 형식이 아닙니다", code="INVALID_COLLISION_PLY")
     if output_dir.exists():
         raise CollisionMeshError("충돌 출력 폴더가 이미 존재합니다", code="COLLISION_OUTPUT_EXISTS")
-    if not splat_transform_script.is_file():
-        raise CollisionMeshError(
-            "SplatTransform 실행 스크립트를 찾을 수 없습니다", code="SPLAT_TRANSFORM_NOT_FOUND"
-        )
-    node = shutil.which(node_executable)
-    if node is None:
-        raise CollisionMeshError("Node.js 실행 파일을 찾을 수 없습니다", code="NODE_NOT_FOUND")
 
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".collision-", dir=output_dir.parent) as temporary:
