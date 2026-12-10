@@ -1,4 +1,4 @@
-import { Box, RotateCcw } from 'lucide-react'
+import { Box, QuestionMark, RotateCcw, X } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { cn } from '@/lib/utils'
 import type { Transfer } from '@/media/api'
@@ -13,6 +13,13 @@ type Props = {
   fill?: boolean
   ariaLabel?: string
 }
+
+/**
+ * 화면 위 조작 요소의 유리 받침. 장면이 흰 벽이든 어두운 곳이든 읽히도록 밝은 반투명 면에 뒤 장면을 흐리게
+ * 비추고 어두운 글씨를 쓴다. 테두리 위쪽의 밝은 선은 유리 가장자리 반사다(그림자는 쓰지 않는다, DESIGN.md).
+ */
+const glass = 'border border-white/50 bg-white/55 text-ink backdrop-blur-xl backdrop-saturate-150 '
+  + 'shadow-[inset_0_1px_0_rgb(255_255_255/0.7),inset_0_0_0_0.5px_rgb(0_0_0/0.08)] hover:bg-white/70'
 
 const coarse = '(pointer: coarse)'
 const subscribe = (change: () => void) => {
@@ -37,6 +44,8 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
   const [status, setStatus] = useState('3D 장면을 내려받고 있습니다…')
   const [collisionState, setCollisionState] = useState<CollisionState>('none')
   const [showCollision, setShowCollision] = useState(false)
+  /** 조작 안내는 처음에 펼쳐 두고, 누르면 ? 버튼으로 접힌다. 자동으로 접지 않는다. */
+  const [guideOpen, setGuideOpen] = useState(true)
   const touch = useTouchDevice()
 
   useEffect(() => {
@@ -75,6 +84,11 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
   }, [ply, collision, fill])
 
   const ready = status === ''
+  const guide = touch
+    ? ['조이패드로 이동', '화면을 끌어 둘러보기', '두 손가락으로 확대']
+    : [...(fill ? [] : ['화면을 누른 뒤 키로 조작']), 'W A S D·방향키로 이동(Shift는 빠르게)', 'Q E로 아래·위 이동', '끌어서 둘러보기 · 휠로 확대']
+  const collisionNote = collisionState === 'failed' ? '이동 제한 데이터를 불러오지 못해 자유롭게 이동합니다.'
+    : collisionState === 'none' ? '이동 제한 데이터가 없어 벽을 통과할 수 있습니다.' : null
   const toggleCollision = () => {
     const next = !showCollision
     setShowCollision(next)
@@ -88,27 +102,42 @@ export default function TourViewer({ ply, collision = null, fill = false, ariaLa
       {status && <p role="status" className="absolute inset-0 grid place-items-center p-6 text-center text-caption">{status}</p>}
       {ready && (
         <>
-          <div className="absolute top-3 left-3 flex flex-wrap gap-2">
+          <div className="absolute top-[max(0.75rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] flex flex-wrap gap-2 pr-3">
             <button type="button" onClick={() => engineRef.current?.reset()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-chip/64 px-3 text-caption text-ink backdrop-blur hover:bg-chip/80">
+              className={cn('inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-caption', glass)}>
               <RotateCcw aria-hidden className="size-4" />시점 초기화
             </button>
             {collisionState === 'loaded' && (
               <button type="button" aria-pressed={showCollision} onClick={toggleCollision}
-                className={cn('inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-caption backdrop-blur',
-                  showCollision ? 'bg-primary text-white' : 'bg-chip/64 text-ink hover:bg-chip/80')}>
+                className={cn('inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-caption',
+                  showCollision ? 'bg-primary text-white' : glass)}>
                 <Box aria-hidden className="size-4" />이동 제한 영역
               </button>
             )}
           </div>
-          <p className="pointer-events-none absolute right-3 bottom-3 max-w-[60%] text-right text-fine text-white/70">
-            {touch ? '조이패드로 이동 · 화면을 끌어 둘러보기 · 두 손가락으로 확대'
-              : `${fill ? '' : '화면을 누른 뒤 '}W A S D·방향키로 이동(Shift는 빠르게) · Q E로 아래·위 · 끌어서 둘러보기 · 휠로 확대`}
-            {collisionState === 'failed' && <><br />이동 제한 데이터를 불러오지 못해 자유롭게 이동합니다.</>}
-            {collisionState === 'none' && <><br />이동 제한 데이터가 없어 벽을 통과할 수 있습니다.</>}
-          </p>
+          {/* 터치 기기는 왼쪽 아래 조이패드(왼쪽 여백 + 지름 8rem)와 겹치지 않도록 안내 폭을 그만큼 줄인다. */}
+          <div className={cn('absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] flex justify-end',
+            touch ? 'max-w-[calc(100%-11rem)]' : 'max-w-[min(70%,24rem)]')}>
+            {/* 같은 버튼이 펼친 안내와 접힌 ? 버튼을 오가므로 눌러도 포커스가 유지된다. */}
+            <button type="button" aria-expanded={guideOpen} onClick={() => setGuideOpen(open => !open)}
+              aria-label={guideOpen ? undefined : '조작 안내 펼치기'}
+              className={cn(glass, guideOpen
+                ? 'relative rounded-2xl py-2.5 pr-8 pl-3.5 text-left text-fine'
+                : 'grid size-11 place-items-center rounded-full')}>
+              {guideOpen ? (
+                <>
+                  <span className="sr-only">조작 안내 접기. </span>
+                  <ul className="space-y-0.5">
+                    {guide.map(line => <li key={line}>{line}</li>)}
+                  </ul>
+                  {collisionNote && <p className="mt-1.5 border-t border-ink/10 pt-1.5 text-ink/70">{collisionNote}</p>}
+                  <X aria-hidden className="absolute top-2.5 right-2.5 size-3.5 text-ink/60" />
+                </>
+              ) : <QuestionMark aria-hidden className="size-5" />}
+            </button>
+          </div>
           {touch && (
-            <div className="absolute bottom-6 left-6">
+            <div className="absolute bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-[max(1.5rem,env(safe-area-inset-left))]">
               <Joystick onMove={(x, y) => engineRef.current?.setStick(x, y)} />
             </div>
           )}
