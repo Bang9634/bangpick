@@ -47,6 +47,7 @@ class ListingFlowTests {
             "address", "서울특별시 중구 세종대로 110 101호", "regionName", "서울 중구 태평로1가",
             "latitude", 37.566535, "longitude", 126.977969, "depositWon", 10_000_000, "monthlyRentWon", 600_000,
             "areaM2", 23.5, "transactionType", "MONTHLY", "description", "남향 원룸");
+    static final Map<String, Object> HIDE = Map.of("reason", "허위 매물 신고 확인");
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -169,12 +170,12 @@ class ListingFlowTests {
         call(200, post("/api/listings/" + listing + "/tours/" + tour + "/approve").with(csrf()), owner);
         call(200, post("/api/listings/" + listing + "/publish").with(csrf()), owner, Map.of("tourId", tour));
 
-        call(403, post("/api/admin/listings/" + listing + "/hide").with(csrf()), owner);
-        JsonNode hidden = call(200, post("/api/admin/listings/" + listing + "/hide").with(csrf()), admin);
+        call(403, post("/api/admin/listings/" + listing + "/hide").with(csrf()), owner, HIDE);
+        JsonNode hidden = call(200, post("/api/admin/listings/" + listing + "/hide").with(csrf()), admin, HIDE);
         assertThat(hidden.path("status").asString()).isEqualTo("HIDDEN");
         assertThat(hidden.has("address")).isFalse();
-        call(200, post("/api/admin/listings/" + listing + "/hide").with(csrf()), admin);
-        call(404, post("/api/admin/listings/" + UUID.randomUUID() + "/hide").with(csrf()), admin);
+        call(200, post("/api/admin/listings/" + listing + "/hide").with(csrf()), admin, HIDE);
+        call(404, post("/api/admin/listings/" + UUID.randomUUID() + "/hide").with(csrf()), admin, HIDE);
         call(404, get("/api/public/listings/" + listing), null);
         call(404, post("/api/public/listings/" + listing + "/tour"), null);
 
@@ -189,6 +190,188 @@ class ListingFlowTests {
         call(409, post("/api/admin/listings/" + createListing(owner, "숨기지 않은 매물") + "/unhide").with(csrf()), admin);
         assertThat(call(200, post("/api/admin/listings/" + listing + "/unhide").with(csrf()), admin)
                 .path("status").asString()).isEqualTo("DRAFT");
+    }
+
+    @Test
+    void adminListsPublishedAndHiddenListingsAndRecordsTheHideReason() throws Exception {
+        UUID ownerId = member("USER"), adminId = member("ADMIN");
+        var owner = session(ownerId);
+        var admin = session(adminId);
+        String published = publishedListing(owner, 37.4, 127.4);
+        String hidden = publishedListing(owner, 37.41, 127.41);
+        String draft = createListing(owner, "작성 중인 매물");
+
+        call(400, post("/api/admin/listings/" + hidden + "/hide").with(csrf()), admin, Map.of("reason", "  "));
+        call(400, post("/api/admin/listings/" + hidden + "/hide").with(csrf()), admin, Map.of());
+        call(400, post("/api/admin/listings/" + hidden + "/hide").with(csrf()), admin);
+        call(400, post("/api/admin/listings/" + hidden + "/hide").with(csrf()), admin, Map.of("reason", "가".repeat(501)));
+        JsonNode hiddenView = call(200, post("/api/admin/listings/" + hidden + "/hide").with(csrf()), admin,
+                Map.of("reason", "  사진과 3D 투어가 다른 집입니다 "));
+        assertThat(hiddenView.path("status").asString()).isEqualTo("HIDDEN");
+        assertThat(hiddenView.path("hiddenReason").asString()).isEqualTo("사진과 3D 투어가 다른 집입니다");
+        assertThat(hiddenView.path("hiddenBy").asString()).isEqualTo(adminId.toString());
+        assertThat(hiddenView.path("hiddenAt").isNull()).isFalse();
+        assertThat(hiddenView.has("publishedTourId")).isFalse();
+        // 같은 사유로 다시 보내면(응답 유실 뒤 재시도) 현재 값을 돌려주고, 다른 사유는 기존 기록을 덮지 않고 거부한다.
+        assertThat(call(200, post("/api/admin/listings/" + hidden + "/hide").with(csrf()), admin,
+                Map.of("reason", "사진과 3D 투어가 다른 집입니다")).path("hiddenAt").asString())
+                .isEqualTo(hiddenView.path("hiddenAt").asString());
+        call(409, post("/api/admin/listings/" + hidden + "/hide").with(csrf()), admin, Map.of("reason", "다른 사유"));
+        // 사유는 문자열만 받고, 글자 방향을 바꾸는 서식 문자·제어 문자는 거부한다. 줄바꿈은 허용한다.
+        call(400, post("/api/admin/listings/" + published + "/hide").with(csrf()), admin, Map.of("reason", 123));
+        call(400, post("/api/admin/listings/" + published + "/hide").with(csrf()), admin, Map.of("reason", "가\u202E나"));
+        call(400, post("/api/admin/listings/" + published + "/hide").with(csrf()), admin, Map.of("reason", "가\u0007나"));
+
+        // 등록자는 사유와 시각을 보지만 숨긴 관리자는 모른다.
+        JsonNode ownerView = call(200, get("/api/listings/" + hidden), owner);
+        assertThat(ownerView.path("hiddenReason").asString()).isEqualTo("사진과 3D 투어가 다른 집입니다");
+        assertThat(ownerView.path("hiddenAt").asString()).isEqualTo(hiddenView.path("hiddenAt").asString());
+        assertThat(ownerView.has("hiddenBy")).isFalse();
+        assertThat(call(200, get("/api/listings/" + published), owner).path("hiddenReason").isNull()).isTrue();
+        assertThat(call(404, get("/api/public/listings/" + hidden), null).has("hiddenReason")).isFalse();
+
+        JsonNode page = call(200, get("/api/admin/listings"), admin);
+        assertThat(page.path("hasMore").asBoolean()).isFalse();
+        JsonNode all = page.path("items");
+        assertThat(ids(all)).contains(published, hidden).doesNotContain(draft);
+        JsonNode row = find(all, published);
+        assertThat(row.path("status").asString()).isEqualTo("PUBLISHED");
+        assertThat(row.path("ownerId").asString()).isEqualTo(ownerId.toString());
+        assertThat(row.path("regionName").asString()).isEqualTo("서울 중구 태평로1가");
+        assertThat(row.path("monthlyRentWon").asLong()).isEqualTo(600_000);
+        assertThat(row.path("salePriceWon").isNull()).isTrue();
+        for (String secret : new String[] {"address", "addressDetail", "buildingName", "latitude", "longitude",
+                "approxLatitude", "approxLongitude", "description"}) {
+            assertThat(row.has(secret)).as(secret).isFalse();
+        }
+        assertThat(ids(call(200, get("/api/admin/listings").param("status", "HIDDEN"), admin).path("items")))
+                .contains(hidden).doesNotContain(published, draft);
+        assertThat(ids(call(200, get("/api/admin/listings").param("status", "PUBLISHED"), admin).path("items")))
+                .contains(published).doesNotContain(hidden, draft);
+        call(400, get("/api/admin/listings").param("status", "DRAFT"), admin);
+        call(400, get("/api/admin/listings").param("status", "DELETED"), admin);
+        call(400, get("/api/admin/listings").param("status", "published"), admin);
+        call(403, get("/api/admin/listings"), owner);
+        call(401, get("/api/admin/listings"), null);
+
+        // 해제하면 기록을 지운다. DB 제약이 숨기지 않은 매물의 기록을 막는다.
+        JsonNode restored = call(200, post("/api/admin/listings/" + hidden + "/unhide").with(csrf()), admin);
+        assertThat(restored.path("status").asString()).isEqualTo("DRAFT");
+        assertThat(restored.path("hiddenReason").isNull()).isTrue();
+        assertThat(restored.path("hiddenBy").isNull()).isTrue();
+        assertThat(jdbc.queryForMap("SELECT hidden_reason, hidden_by, hidden_at FROM listings WHERE id = ?", hidden)
+                .values()).hasSize(3).containsOnlyNulls();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update(
+                "UPDATE listings SET hidden_reason = '사유' WHERE id = ?", draft))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        // 500자 사유와 줄바꿈은 받는다.
+        assertThat(call(200, post("/api/admin/listings/" + draft + "/hide").with(csrf()), admin,
+                Map.of("reason", "가".repeat(499) + "\n")).path("hiddenReason").asString()).hasSize(499);
+        assertThat(call(200, post("/api/admin/listings/" + published + "/hide").with(csrf()), admin,
+                Map.of("reason", "첫 줄\n둘째 줄")).path("hiddenReason").asString()).isEqualTo("첫 줄\n둘째 줄");
+
+        // V11 이전에 숨겨 기록이 없는 매물은 숨김 요청으로 기록을 채운다.
+        String legacy = createListing(owner, "예전에 숨긴 매물");
+        jdbc.update("UPDATE listings SET status = 'HIDDEN' WHERE id = ?", legacy);
+        assertThat(call(200, get("/api/listings/" + legacy), owner).path("hiddenReason").isNull()).isTrue();
+        assertThat(call(200, post("/api/admin/listings/" + legacy + "/hide").with(csrf()), admin,
+                Map.of("reason", "기록 보완")).path("hiddenBy").asString()).isEqualTo(adminId.toString());
+    }
+
+    @Test
+    void hidingKeepsTheFirstAdminsRecordAndOwnersCannotTouchIt() throws Exception {
+        UUID ownerId = member("USER"), firstId = member("ADMIN");
+        var owner = session(ownerId);
+        var first = session(firstId);
+        var second = session(member("ADMIN"));
+        String listing = publishedListing(owner, 37.42, 127.42);
+
+        call(403, post("/api/admin/listings/" + listing + "/hide").with(csrf()), owner, HIDE);
+        JsonNode hidden = call(200, post("/api/admin/listings/" + listing + "/hide").with(csrf()), first,
+                Map.of("reason", "탭\t포함\r\n둘째 줄"));
+        assertThat(hidden.path("hiddenReason").asString()).isEqualTo("탭\t포함\n둘째 줄");
+        assertThat(hidden.path("hiddenAt").asString()).isEqualTo(hidden.path("updatedAt").asString());
+        // 다른 관리자가 같은 사유로 다시 보내도 처음 관리자의 기록이 남고, 다른 사유는 거부한다.
+        assertThat(call(200, post("/api/admin/listings/" + listing + "/hide").with(csrf()), second,
+                Map.of("reason", "탭\t포함\n둘째 줄")).path("hiddenBy").asString()).isEqualTo(firstId.toString());
+        call(409, post("/api/admin/listings/" + listing + "/hide").with(csrf()), second, HIDE);
+
+        // 등록자는 숨김 기록을 고칠 수 없고 숨김도 풀 수 없다. 내 매물 목록에도 사유가 보인다.
+        call(409, patch("/api/listings/" + listing).with(csrf()), owner, Map.of("title", "고침"));
+        call(403, post("/api/admin/listings/" + listing + "/unhide").with(csrf()), owner);
+        JsonNode mine = find(call(200, get("/api/listings/mine"), owner), listing);
+        assertThat(mine.path("hiddenReason").asString()).isEqualTo("탭\t포함\n둘째 줄");
+        assertThat(mine.has("hiddenBy")).isFalse();
+
+        // 기록이 없는 예전 숨김 매물도 풀 수 있다.
+        String legacy = createListing(owner, "기록 없는 숨김");
+        // 숨김 기록은 등록자가 보낼 수 있는 필드가 아니다.
+        for (String field : new String[] {"hiddenReason", "hiddenAt", "hiddenBy"}) {
+            call(400, patch("/api/listings/" + legacy).with(csrf()), owner, Map.of(field, "지움"));
+        }
+        jdbc.update("UPDATE listings SET status = 'HIDDEN' WHERE id = ?", legacy);
+        assertThat(call(200, post("/api/admin/listings/" + legacy + "/unhide").with(csrf()), first)
+                .path("status").asString()).isEqualTo("DRAFT");
+
+        // 지운 매물은 관리자 목록에 없고 숨김·해제 모두 404다.
+        call(204, delete("/api/listings/" + legacy).with(csrf()), owner);
+        assertThat(ids(call(200, get("/api/admin/listings"), first).path("items"))).doesNotContain(legacy);
+        call(404, post("/api/admin/listings/" + legacy + "/hide").with(csrf()), first, HIDE);
+        call(404, post("/api/admin/listings/" + legacy + "/unhide").with(csrf()), first);
+
+        // 거래 유형을 바꾸면 관리자에게도 그 유형의 가격만 보인다.
+        String sale = publishedListing(owner, 37.43, 127.43);
+        call(200, patch("/api/listings/" + sale).with(csrf()), owner,
+                Map.of("transactionType", "SALE", "salePriceWon", 300_000_000));
+        JsonNode saleRow = find(call(200, get("/api/admin/listings").param("status", "PUBLISHED"), first).path("items"), sale);
+        assertThat(saleRow.path("salePriceWon").asLong()).isEqualTo(300_000_000L);
+        assertThat(saleRow.path("depositWon").isNull()).isTrue();
+        assertThat(saleRow.path("monthlyRentWon").isNull()).isTrue();
+
+        var response = mvc.perform(get("/api/admin/listings").contextPath("/api").session(first)).andReturn().getResponse();
+        assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
+    }
+
+    @Test
+    void adminListStopsAtTwoHundredNewestFirst() throws Exception {
+        UUID ownerId = member("USER");
+        var admin = session(member("ADMIN"));
+        java.util.List<String> bulk = new java.util.ArrayList<>();
+        try {
+            // 같은 초에 수정된 매물이 생기도록 두 개씩 같은 updated_at을 준다(오래된 시각이라 다른 테스트 매물보다 뒤).
+            for (int i = 0; i < 201; i++) {
+                String id = UUID.randomUUID().toString();
+                bulk.add(id);
+                jdbc.update("INSERT INTO listings (id, owner_id, status, title, created_at, updated_at)"
+                        + " VALUES (?, ?, 'HIDDEN', '대량 매물', 0, ?)", id, ownerId.toString(), i / 2);
+            }
+            JsonNode page = call(200, get("/api/admin/listings").param("status", "HIDDEN"), admin);
+            JsonNode items = page.path("items");
+            assertThat(items).hasSize(200);
+            assertThat(page.path("hasMore").asBoolean()).isTrue();
+            for (int i = 1; i < items.size(); i++) {
+                java.time.Instant before = java.time.Instant.parse(items.get(i - 1).path("updatedAt").asString());
+                java.time.Instant after = java.time.Instant.parse(items.get(i).path("updatedAt").asString());
+                assertThat(after).isBeforeOrEqualTo(before);
+                if (after.equals(before)) {
+                    assertThat(items.get(i).path("listingId").asString())
+                            .isLessThan(items.get(i - 1).path("listingId").asString());
+                }
+            }
+        } finally {
+            for (String id : bulk) jdbc.update("DELETE FROM listings WHERE id = ?", id);
+        }
+    }
+
+    private static java.util.List<String> ids(JsonNode rows) {
+        java.util.List<String> ids = new java.util.ArrayList<>();
+        rows.forEach(row -> ids.add(row.path("listingId").asString()));
+        return ids;
+    }
+
+    private static JsonNode find(JsonNode rows, String listingId) {
+        for (JsonNode row : rows) if (row.path("listingId").asString().equals(listingId)) return row;
+        throw new AssertionError("Missing " + listingId);
     }
 
     @Test
@@ -483,7 +666,7 @@ class ListingFlowTests {
         JsonNode mine = call(200, get("/api/listings/mine"), owner);
         assertThat(mine).extracting(node -> node.path("listingId").asString()).doesNotContain(listing);
         var admin = session(member("ADMIN"));
-        call(404, post("/api/admin/listings/" + listing + "/hide").with(csrf()), admin);
+        call(404, post("/api/admin/listings/" + listing + "/hide").with(csrf()), admin, HIDE);
 
         // 정리가 성공하면 사진 행과 객체가 함께 지워진다.
         String clean = createListing(owner, "깨끗이 지울 매물");
@@ -632,7 +815,7 @@ class ListingFlowTests {
         JsonNode started = call(200, post("/api/media/jobs").with(csrf()), owner,
                 Map.of("contentType", "video/mp4", "sizeBytes", 100, "listingId", listing));
         String job = started.path("jobId").asString();
-        call(200, post("/api/admin/listings/" + listing + "/hide").with(csrf()), admin);
+        call(200, post("/api/admin/listings/" + listing + "/hide").with(csrf()), admin, HIDE);
         storage.put(started.path("transfer").path("url").asString(), 100);
         call(200, post("/api/media/jobs/" + job + "/input-complete").with(csrf()), owner);
         String workerJob = "/api/internal/media/jobs/" + job;
@@ -647,7 +830,7 @@ class ListingFlowTests {
         String draft = createListing(owner, "작성 중");
         assertThat(call(200, post("/api/listings/" + draft + "/unpublish").with(csrf()), owner)
                 .path("status").asString()).isEqualTo("DRAFT");
-        assertThat(call(200, post("/api/admin/listings/" + draft + "/hide").with(csrf()), admin)
+        assertThat(call(200, post("/api/admin/listings/" + draft + "/hide").with(csrf()), admin, HIDE)
                 .path("status").asString()).isEqualTo("HIDDEN");
     }
 
