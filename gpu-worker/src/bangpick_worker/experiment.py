@@ -16,6 +16,7 @@ from time import monotonic
 from uuid import uuid4
 
 from .experiment_config import ExperimentSettings
+from .json_files import write_json
 
 
 CONFIG_ENV = "BANGPICK_EXPERIMENT_CONFIG"
@@ -25,18 +26,6 @@ SETTINGS_ENV = "BANGPICK_EXPERIMENT_SETTINGS"
 
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
-
-
-def write_json(path, value):
-    with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as file:
-        staged = Path(file.name)
-        try:
-            json.dump(value, file, ensure_ascii=False, indent=2, allow_nan=False)
-            file.write("\n")
-            file.close()
-            staged.replace(path)
-        finally:
-            staged.unlink(missing_ok=True)
 
 
 def link_or_copy(source, target):

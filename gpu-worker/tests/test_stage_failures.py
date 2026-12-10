@@ -144,6 +144,7 @@ class StageFailureTests(unittest.TestCase):
                         patch.object(sys, "argv", ["worker", "build-3d-scene"]),
                         patch.dict(os.environ, environment),
                         patch.object(cli, "resolve_collision_tools", return_value=(Path("collision-cli.mjs"), "node")),
+                        patch.object(cli, "check_scene_metadata_environment"),
                         patch.object(cli, "build_3d_scene", side_effect=error),
                         redirect_stderr(StringIO()),
                     ):

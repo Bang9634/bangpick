@@ -1,6 +1,7 @@
 """바닥 추정과 메타데이터 전송의 실패·재시도를 검증함."""
 from argparse import Namespace
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -138,6 +139,7 @@ class SceneMetadataGenerationTests(unittest.TestCase):
         trainer = ModuleType("nerfstudio.engine.trainer")
         trainer.TrainerConfig = TrainerConfig
         with patch.dict(sys.modules, {"yaml": yaml, "nerfstudio.engine.trainer": trainer}), \
+                patch.dict(os.environ, {scene_metadata.METADATA_PYTHON_ENV: ""}), \
                 patch.object(scene_metadata, "estimate_floor", return_value=floor, side_effect=floor_error) as estimate:
             result = scene_metadata.generate_scene_metadata(config_path, output, ply_path=ply)
         estimate.assert_called_once()
