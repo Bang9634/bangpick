@@ -1,13 +1,17 @@
 import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark'
 import {
-  Clock, Color, MathUtils, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, Vector3, WebGLRenderer,
+  Clock, Color, MathUtils, Mesh, MeshBasicMaterial, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLRenderer,
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { objectTransfer, type Transfer } from '@/media/api'
+import { coreBounds } from './bounds'
 import { CollisionWorld } from './collision'
+import { parseSceneMeta, type SceneMeta } from './sceneMeta'
 
 const MAX_PLY_BYTES = 256 * 1024 * 1024
 const MAX_COLLISION_BYTES = 64 * 1024 * 1024
+/** 메타데이터는 촬영 카메라 목록 때문에 영상 길이에 비례해 커진다(샘플 1,033장에 약 1.3 MiB). */
+const MAX_META_BYTES = 16 * 1024 * 1024
 const MOVE_KEYS: Record<string, [number, number]> = {
   KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1],
   KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0],
@@ -21,11 +25,12 @@ const DEFAULT_FOV = 60
 const MIN_FOV = 30
 const MAX_FOV = 90
 /**
- * 재구성 결과의 위쪽(z)을 뷰어의 위쪽(y)으로 맞추는 회전. Nerfstudio는 촬영 카메라들의 평균 위쪽 방향을 +z로
- * 정렬해 PLY를 내보낸다(orientation_method 기본값 up). 실제 샘플 PLY에서 y 위로 보면 바닥을 보며 시작함을 확인했다.
- * 투어 데이터에 위쪽 방향이 생기면(결정 0009) 그 값으로 바꾼다. 충돌 GLB도 같은 좌표계라 같은 회전을 준다.
+ * 메타데이터가 없을 때 쓰는 재구성 결과의 위쪽(PLY 좌표). Nerfstudio는 촬영 카메라들의 평균 위쪽 방향을 +z로
+ * 정렬해 PLY를 내보낸다(orientation_method 기본값 up). 메타데이터의 up이 있으면 그 값을 쓴다.
+ * 뷰어는 이 방향을 +y로 돌려 놓으며, 충돌 GLB도 같은 좌표계라 같은 회전을 준다.
  */
-const MODEL_ROTATION_X = -Math.PI / 2
+const DEFAULT_MODEL_UP = new Vector3(0, 0, 1)
+const VIEWER_UP = new Vector3(0, 1, 0)
 
 export type CollisionState = 'none' | 'loaded' | 'failed'
 
@@ -42,7 +47,8 @@ function isOtherControl(target: EventTarget | null, host: HTMLElement) {
  * - 휠(두 손가락 벌리기)은 시야각만 바꾼다. 카메라 위치는 바뀌지 않는다.
  * - WASD·방향키(모바일은 가상 조이패드)는 보는 방향을 바닥 평면에 내린 수평 이동, Q·E는 아래·위 이동이다.
  * 카메라 위치는 이동 입력으로만 바뀌고, 충돌 데이터가 있으면 벽 앞에서 멈춘다.
- * 모델은 z 위를 y 위로 돌려 놓는다(MODEL_ROTATION_X). 시작 카메라는 아직 투어 데이터에 없어 모델 중앙(실내)에서 -z 방향을 보며 시작한다.
+ * 모델의 위쪽(메타데이터 up, 없으면 +z)을 y 위로 돌려 놓는다. 메타데이터의 시작 카메라가 있으면 그 위치에서 그 수평 방향을
+ * 보며 시작하고, 없으면 PLY 원점에서 -z 방향을 본다.
  */
 export class ViewerEngine {
   private readonly host: HTMLElement
@@ -59,6 +65,10 @@ export class ViewerEngine {
   private helper?: Mesh
   private resize?: ResizeObserver
   private readonly start = { position: new Vector3(), yaw: 0, pitch: 0 }
+  /** PLY 좌표를 장면 좌표로 바꾸는 회전. PLY와 충돌 GLB에 똑같이 준다. */
+  private readonly modelRotation = new Quaternion().setFromUnitVectors(DEFAULT_MODEL_UP, VIEWER_UP)
+  /** 시작 위치가 충돌 메시에 막혔을 때 대신 쓸 촬영 카메라 위치(장면 좌표). */
+  private fallbackStarts: Vector3[] = []
   /** 시선 각도(라디안). yaw 0은 -z 방향, 양수는 왼쪽으로 돈다. pitch 양수는 위를 본다. */
   private yaw = 0
   private pitch = 0
@@ -94,7 +104,9 @@ export class ViewerEngine {
     if (keyTarget !== window) keyTarget.addEventListener('focusout', this.onBlur)
   }
 
-  async load(ply: Transfer, collision: Transfer | null, signal: AbortSignal): Promise<CollisionState> {
+  async load(ply: Transfer, collision: Transfer | null, meta: Transfer | null, signal: AbortSignal): Promise<CollisionState> {
+    // 메타데이터는 PLY와 함께 받기 시작하고, 회전·시작 시점을 정할 때 기다린다.
+    const metaRequest = meta ? loadMeta(meta, signal) : Promise.resolve(null)
     const stream = await plyStream(ply, signal)
     if (this.disposed) { void stream.cancel(); return 'none' }
     this.host.appendChild(this.renderer.domElement)
@@ -102,7 +114,6 @@ export class ViewerEngine {
     this.scene.add(this.spark)
     const mesh = new SplatMesh({ stream, streamLength: ply.sizeBytes, fileName: 'room.ply', lod: false })
     this.mesh = mesh
-    mesh.rotation.x = MODEL_ROTATION_X
     this.scene.add(mesh)
     try {
       await mesh.initialized
@@ -113,19 +124,32 @@ export class ViewerEngine {
       if (this.disposed) mesh.dispose()
     }
     if (this.disposed || signal.aborted) return 'none'
-    // 경계 상자는 PLY 좌표 기준이므로 회전을 적용해 장면 좌표로 바꾼다.
+    const sceneMeta = await metaRequest
+    if (this.disposed || signal.aborted) return 'none'
+    if (sceneMeta) this.modelRotation.setFromUnitVectors(sceneMeta.up, VIEWER_UP)
+    mesh.quaternion.copy(this.modelRotation)
+    // 방 밖으로 튄 점을 뺀 범위를 모델 크기로 쓴다(coreBounds). PLY 좌표 기준이므로 회전을 적용해 장면 좌표로 바꾼다.
     mesh.updateMatrixWorld(true)
-    const bounds = mesh.getBoundingBox().clone().applyMatrix4(mesh.matrixWorld)
+    const bounds = coreBounds(mesh.numSplats, visit => mesh.forEachSplat((index, center) => visit(index, center)))
+      .applyMatrix4(mesh.matrixWorld)
     const size = bounds.getSize(new Vector3()).length()
     if (!mesh.numSplats || !Number.isFinite(size) || size <= 0) throw new Error('표시할 수 있는 3DGS 데이터가 없습니다.')
     // 모델 크기에 맞춰 이동 속도와 충돌 반지름을 정한다. 실제 단위(미터)는 재구성 결과마다 다를 수 있다.
     this.speed = size * 0.2
     this.radius = size * 0.015
-    // PLY 원점에서 수평으로 -z 방향을 바라보며 시작한다. Nerfstudio는 촬영 카메라 위치의 평균을 원점으로 옮기므로
-    // (center_method 기본값 poses) 원점은 영상을 찍던 평균 위치·눈높이에 가깝고, 방 밖으로 튄 점의 영향을 받지 않는다.
-    // 원점이 모델 범위 밖이면 다른 방식으로 만든 PLY로 보고 경계 상자 중앙에서 시작한다.
-    const origin = mesh.localToWorld(new Vector3())
-    this.start.position.copy(bounds.containsPoint(origin) ? origin : bounds.getCenter(new Vector3()))
+    if (sceneMeta?.start) {
+      // 메타데이터의 시작 카메라는 실제 촬영 프레임이라 잘 재구성된 장면을 보며 시작한다. 시선은 수평으로 둔다.
+      this.start.position.copy(mesh.localToWorld(sceneMeta.start.position.clone()))
+      const forward = sceneMeta.start.forward.clone().applyQuaternion(this.modelRotation)
+      this.start.yaw = Math.atan2(-forward.x, -forward.z)
+    } else {
+      // PLY 원점에서 수평으로 -z 방향을 바라보며 시작한다. Nerfstudio는 촬영 카메라 위치의 평균을 원점으로 옮기므로
+      // (center_method 기본값 poses) 원점은 영상을 찍던 평균 위치·눈높이에 가깝고, 방 밖으로 튄 점의 영향을 받지 않는다.
+      // 원점이 모델 범위 밖이면 다른 방식으로 만든 PLY로 보고 경계 상자 중앙에서 시작한다.
+      const origin = mesh.localToWorld(new Vector3())
+      this.start.position.copy(bounds.containsPoint(origin) ? origin : bounds.getCenter(new Vector3()))
+    }
+    this.fallbackStarts = sceneMeta?.cameras.map(point => mesh.localToWorld(point.clone())) ?? []
     this.camera.near = Math.max(0.001, size / 2000)
     this.camera.far = Math.max(100, size * 25)
     this.ready = true
@@ -133,6 +157,7 @@ export class ViewerEngine {
 
     const state = collision ? await this.loadCollision(collision, signal) : 'none'
     if (this.disposed || signal.aborted) return state
+    this.keepStartClear()
     this.resize = new ResizeObserver(() => this.fit())
     this.resize.observe(this.host)
     this.fit()
@@ -190,7 +215,7 @@ export class ViewerEngine {
       const buffer = await readCapped(transfer, MAX_COLLISION_BYTES, signal)
       const gltf = await new GLTFLoader().parseAsync(buffer, '')
       // PLY와 같은 좌표계이므로 PLY와 같은 회전만 준다. fromScene이 월드 좌표로 합치고 원본 GLB 자원을 해제한다.
-      gltf.scene.rotation.x = MODEL_ROTATION_X
+      gltf.scene.quaternion.copy(this.modelRotation)
       const world = CollisionWorld.fromScene(gltf.scene)
       if (!world) throw new Error('no triangles')
       if (this.disposed || signal.aborted) {
@@ -208,6 +233,23 @@ export class ViewerEngine {
       // 충돌 데이터가 없어도 장면은 볼 수 있으므로 자유 이동으로 계속한다.
       return signal.aborted ? 'none' : 'failed'
     }
+  }
+
+  /**
+   * 시작 위치가 충돌 메시와 반지름보다 가까우면(벽 속이나 벽에 붙은 자리) 첫 이동에 엉뚱한 쪽으로 밀려날 수 있다.
+   * 그때는 시작 위치에서 가장 가까운, 반지름만큼 비어 있는 촬영 카메라 위치로 옮긴다. 후보가 없으면 그대로 둔다.
+   */
+  private keepStartClear() {
+    const world = this.world
+    if (!world || world.clearance(this.start.position, this.radius) >= this.radius) return
+    const from = this.start.position
+    const clear = this.fallbackStarts
+      .filter(point => world.clearance(point, this.radius) >= this.radius)
+      .sort((a, b) => a.distanceToSquared(from) - b.distanceToSquared(from))[0]
+    if (!clear) return
+    // 충돌 데이터를 받는 동안 사용자가 아직 움직이지 않았으면 카메라도 함께 옮긴다.
+    if (this.camera.position.equals(from)) this.camera.position.copy(clear)
+    this.start.position.copy(clear)
   }
 
   private fit() {
@@ -336,6 +378,16 @@ function checkSize(transfer: Transfer, max: number) {
 }
 
 /** PLY 전체를 별도 버퍼에 담지 않고, 뷰어에 넘기면서 실제 바이트 수를 확인한다. 크기는 요청 전에 확인한다. */
+/** 메타데이터를 받아 읽는다. 받지 못하거나 형식이 다르면 null이며, 뷰어는 기본 방향·시작 위치로 계속한다. */
+async function loadMeta(transfer: Transfer, signal: AbortSignal): Promise<SceneMeta | null> {
+  try {
+    const buffer = await readCapped(transfer, MAX_META_BYTES, signal)
+    return parseSceneMeta(JSON.parse(new TextDecoder().decode(buffer)))
+  } catch {
+    return null
+  }
+}
+
 async function plyStream(transfer: Transfer, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
   checkSize(transfer, MAX_PLY_BYTES)
   const response = await objectTransfer(transfer, 'GET', undefined, signal)

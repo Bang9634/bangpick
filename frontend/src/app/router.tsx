@@ -10,6 +10,7 @@ const devRoutes: RouteObject[] = import.meta.env.DEV
         { index: true, lazy: { Component: async () => (await import('@/dev/DevPages')).DevHome } },
         { path: 'auth', lazy: { Component: async () => (await import('@/dev/DevPages')).DevAuth } },
         { path: 'media', lazy: { Component: async () => (await import('@/dev/DevMedia')).DevMedia } },
+        { path: 'viewer', lazy: { Component: async () => (await import('@/dev/DevViewer')).DevViewer } },
       ] }]
   : []
 
