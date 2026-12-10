@@ -1,5 +1,5 @@
 @startuml listing-domain
-' 결정 0009·0011의 테이블 관계(클래스 다이어그램으로 표현한 ER). V9 마이그레이션까지 반영한다.
+' 결정 0009·0011의 테이블 관계(클래스 다이어그램으로 표현한 ER). V11 마이그레이션까지 반영한다.
 ' 파란색은 매물 도메인 테이블, 회색은 기존 테이블이다. 컬럼은 관계와 상태에 필요한 것만 적는다.
 
 skinparam defaultFontSize 13
@@ -23,7 +23,7 @@ hide empty members
 
 title
   <size:23>bangpick | 매물과 투어 버전</size>
-  <size:14><color:#475569>결정 0009·0011 · V9 · 2026-12-10</color></size>
+  <size:14><color:#475569>결정 0009·0011 · V11 · 2026-12-10</color></size>
 end title
 
 class "members" as members {
@@ -41,6 +41,7 @@ class "listings" as listings #back:eff6ff;line:60a5fa {
   latitude · longitude <color:#b91c1c>· 비공개</color>
   approx_latitude · approx_longitude · region_name
   published_tour_id
+  hidden_reason · hidden_by · hidden_at <color:#475569>· HIDDEN일 때만, 해제 시 지움</color>
 }
 
 class "listing_features" as features #back:eff6ff;line:60a5fa {
@@ -74,6 +75,7 @@ class "listing_tours" as tours #back:eff6ff;line:60a5fa {
 }
 
 members "1" -- "0..*" listings : 등록
+members "0..1" -- "0..*" listings : 숨김 처리\n(hidden_by)
 members "0..1" .. "0..*" jobs : 소유\n외래 키 없음
 listings "0..1" -- "0..*" jobs : 재구성 시도
 jobs "1" -- "0..1" tours : RESULT_READY 시 생성
