@@ -1,19 +1,20 @@
 import { useState } from 'react'
-import { AccountControls } from '../auth/AccountControls'
-import { getAdminAccessStatus } from '../auth/api'
-import { useAccount } from '../auth/useAccount'
+import { Link } from 'react-router'
+import { Button } from '@/components/ui/button'
+import { AccountControls } from '@/auth/AccountControls'
+import { getAdminAccessStatus } from '@/auth/api'
+import { useAccount } from '@/auth/useAccount'
 import { DEV_AUTH, DEV_HOME, DEV_MEDIA, rememberAuthReturn } from './navigation'
-import './dev.css'
 
 export function DevHome() {
   return (
-    <main className="dev-page">
+    <>
       <h1>개발 테스트</h1>
       <ul className="dev-links">
-        <li><a href={DEV_AUTH}>인증 테스트</a></li>
-        <li><a href={DEV_MEDIA}>영상 등록·미리보기 테스트</a></li>
+        <li><Link to={DEV_AUTH}>인증 테스트</Link></li>
+        <li><Link to={DEV_MEDIA}>영상 전송·미리보기 테스트</Link></li>
       </ul>
-    </main>
+    </>
   )
 }
 
@@ -53,7 +54,7 @@ function AdminAccessCheck({ disabled }: { disabled: boolean }) {
       <h2 id="admin-check">관리자 접근</h2>
       <code>GET /api/admin/access</code>
       <div className="dev-actions">
-        <button type="button" onClick={checkAccess} disabled={disabled || checking}>접근 확인</button>
+        <Button variant="outline" onClick={checkAccess} disabled={disabled || checking}>접근 확인</Button>
       </div>
       <p role="status">
         {checking && '확인 중…'}
@@ -71,9 +72,9 @@ export function DevAuth() {
   const busy = loading || loggingOut
 
   return (
-    <main className="dev-page">
+    <>
       <nav aria-label="개발 페이지">
-        <a href={DEV_HOME}>개발 테스트 목록</a>
+        <Link to={DEV_HOME}>개발 테스트 목록</Link>
       </nav>
       <h1>인증 테스트</h1>
       <section aria-labelledby="member-check">
@@ -94,10 +95,10 @@ export function DevAuth() {
         )}
         <div className="dev-actions">
           <AccountControls session={session} onLogin={rememberAuthReturn} showMemberName={false} />
-          <button type="button" onClick={refresh} disabled={busy}>회원 정보 다시 조회</button>
+          <Button variant="outline" onClick={refresh} disabled={busy}>회원 정보 다시 조회</Button>
         </div>
       </section>
       <AdminAccessCheck key={member ? `${member.id}:${member.role}` : 'anonymous'} disabled={busy} />
-    </main>
+    </>
   )
 }

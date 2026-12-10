@@ -68,7 +68,7 @@ GPU override는 전송용 이미지에 GPU를 할당합니다. 호스트에는 N
 
 ## Runpod Worker 이미지
 
-[`Dockerfile.runpod`](../gpu-worker/Dockerfile.runpod)은 [독립 실행 실험](../docs/experiments/0005-runpod-standalone-reconstruction.md#기준-환경)에서 로컬 GPU로 검증한 Ubuntu 22.04 기준 이미지를 사용합니다. Worker 패키지와 FFmpeg, CUDA 지원 COLMAP, Nerfstudio, gsplat CUDA 확장을 이미지에 설치합니다. COLMAP과 gsplat의 기본 컴파일 대상은 연산 능력 7.5 RTX 2060 SUPER와 8.9 RTX 4090입니다. 다른 GPU를 대상으로 빌드할 때는 기준 PyTorch·CUDA가 그 GPU를 지원하는지 확인한 뒤 `--build-arg 'CUDA_ARCHITECTURES=86;89'`처럼 지정합니다. 패키지 버전 목록은 이미지의 `/opt/bangpick-runtime/python-packages.txt`에 있습니다.
+[`Dockerfile.runpod`](../gpu-worker/Dockerfile.runpod)은 [독립 실행 실험](../docs/experiments/0011-runpod-standalone-reconstruction.md#기준-환경)에서 로컬 GPU로 검증한 Ubuntu 22.04 기준 이미지를 사용합니다. Worker 패키지와 FFmpeg, CUDA 지원 COLMAP, Nerfstudio, gsplat CUDA 확장을 이미지에 설치합니다. COLMAP과 gsplat의 기본 컴파일 대상은 연산 능력 7.5 RTX 2060 SUPER와 8.9 RTX 4090입니다. 다른 GPU를 대상으로 빌드할 때는 기준 PyTorch·CUDA가 그 GPU를 지원하는지 확인한 뒤 `--build-arg 'CUDA_ARCHITECTURES=86;89'`처럼 지정합니다. 패키지 버전 목록은 이미지의 `/opt/bangpick-runtime/python-packages.txt`에 있습니다.
 
 저장소 루트에서 빌드합니다. 빌드에는 GPU가 필요 없고, 마지막 명령의 CUDA 점검에 GPU가 필요합니다.
 

@@ -1,15 +1,16 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { AccountControls } from '../auth/AccountControls'
-import { useAccount } from '../auth/useAccount'
+import { Link } from 'react-router'
+import { AccountControls } from '@/auth/AccountControls'
+import { useAccount } from '@/auth/useAccount'
+import { Button } from '@/components/ui/button'
 import {
   confirmVideoUpload, requestResultPreview, uploadSourceVideo,
-  type JobErrorCode, type JobStatus, type Transfer,
-} from '../media/api'
+  type JobStatus, type Transfer,
+} from '@/media/api'
+import { useMediaJob } from '@/media/useMediaJob'
 import { DEV_HOME, rememberAuthReturn } from './navigation'
-import { useMediaJob } from './useMediaJob'
-import './dev.css'
 
-const ResultViewer = lazy(() => import('../media/ResultViewer'))
+const ResultViewer = lazy(() => import('@/media/ResultViewer'))
 
 const statusText: Record<JobStatus, string> = {
   UPLOADING: '영상 저장 확인 대기',
@@ -19,7 +20,7 @@ const statusText: Record<JobStatus, string> = {
   FAILED: '처리 실패',
 }
 
-const failureText: Record<JobErrorCode, string> = {
+const failureText: Partial<Record<string, string>> = {
   INPUT_DOWNLOAD_FAILED: '원본 영상을 내려받지 못했습니다.',
   PROCESSING_FAILED: '3D 재구성에 실패했습니다.',
   INSUFFICIENT_REGISTERED_IMAGES: '재구성에 사용할 수 있는 프레임이 부족합니다.',
@@ -39,7 +40,8 @@ function JobPanel({ selection, token, busy, onConfirm }: {
   onConfirm: () => void
 }) {
   const { id, checkStatus } = selection
-  const { job, error, refresh } = useMediaJob(checkStatus ? id : null, token)
+  const query = useMediaJob(checkStatus ? id : null, token)
+  const job = query.isError ? undefined : query.data
   const previewRequest = useRef<AbortController | null>(null)
   const [loadingPreview, setLoadingPreview] = useState(false)
   const [preview, setPreview] = useState<Transfer | null>(null)
@@ -70,31 +72,33 @@ function JobPanel({ selection, token, busy, onConfirm }: {
       <h2 id="media-status">작업 상태</h2>
       <p className="dev-job-id">작업 ID <code>{id}</code></p>
       <p role="status">
-        {job ? statusText[job.status] : !checkStatus ? statusText.UPLOADING : error ? '' : '작업 조회 중…'}
+        {job && statusText[job.status]}
+        {!checkStatus && statusText.UPLOADING}
+        {checkStatus && !job && query.isFetching && '작업 조회 중…'}
         {job && ` · 처리 시도 ${job.attemptCount}회`}
       </p>
-      {job?.errorCode && <p>{failureText[job.errorCode]}</p>}
+      {job?.errorCode && <p>{failureText[job.errorCode] ?? job.errorCode}</p>}
       {job?.retryAvailableAt && (
         <p>재시도 가능 시각 <time dateTime={job.retryAvailableAt}>
           {new Date(job.retryAvailableAt).toLocaleString('ko-KR')}
         </time></p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {query.error && <p role="alert">{messageOf(query.error)}</p>}
       <div className="dev-actions">
         {(!checkStatus || job?.status === 'UPLOADING') && (
-          <button type="button" onClick={onConfirm} disabled={busy}>저장 확인</button>
+          <Button type="button" variant="outline" onClick={onConfirm} disabled={busy}>저장 확인</Button>
         )}
         {checkStatus && (
-          <button type="button" disabled={busy || loadingPreview} onClick={() => {
+          <Button type="button" variant="outline" disabled={busy || loadingPreview || query.isFetching} onClick={() => {
             setPreview(null)
             setPreviewError('')
-            refresh()
-          }}>다시 조회</button>
+            void query.refetch()
+          }}>다시 조회</Button>
         )}
         {job?.status === 'RESULT_READY' && (
-          <button type="button" onClick={() => void openPreview()} disabled={busy || loadingPreview}>
+          <Button type="button" variant="outline" onClick={() => void openPreview()} disabled={busy || loadingPreview}>
             {preview ? '다시 미리보기' : 'PLY 미리보기'}
-          </button>
+          </Button>
         )}
       </div>
       {loadingPreview && <p role="status">미리보기 요청 중…</p>}
@@ -150,11 +154,10 @@ function MediaWorkspace({ developmentLogin }: { developmentLogin: boolean }) {
 
   function submitVideo(video: File) {
     void run('영상 업로드 중…', async signal => {
+      setSelection(null)
       const id = await uploadSourceVideo(auth, video, signal)
       if (signal.aborted) return
       selectJob(id, false)
-      setProgress('영상 저장 확인 중…')
-      await confirm(id, signal)
     })
   }
 
@@ -183,7 +186,7 @@ function MediaWorkspace({ developmentLogin }: { developmentLogin: boolean }) {
               required disabled={!!progress} onChange={event => setFile(event.target.files?.[0] ?? null)} />
           </label>
           <div className="dev-actions">
-            <button type="submit" disabled={!canAccess || !file || !!progress}>영상 등록</button>
+            <Button type="submit" variant="outline" disabled={!canAccess || !file || !!progress}>영상 업로드</Button>
           </div>
         </form>
         {progress && <p role="status">{progress}</p>}
@@ -203,7 +206,7 @@ function MediaWorkspace({ developmentLogin }: { developmentLogin: boolean }) {
             <input value={lookupId} onChange={event => setLookupId(event.target.value)} required />
           </label>
           <div className="dev-actions">
-            <button type="submit" disabled={!canAccess || !lookupId.trim() || !!progress}>작업 조회</button>
+            <Button type="submit" variant="outline" disabled={!canAccess || !lookupId.trim() || !!progress}>작업 조회</Button>
           </div>
         </form>
       </section>
@@ -222,17 +225,19 @@ export function DevMedia() {
   const developmentLogin = account?.loginPath === null
 
   return (
-    <main className="dev-page">
-      <nav aria-label="개발 페이지"><a href={DEV_HOME}>개발 테스트 목록</a></nav>
-      <h1>영상 등록·미리보기 테스트</h1>
+    <>
+      <nav aria-label="개발 페이지"><Link to={DEV_HOME}>개발 테스트 목록</Link></nav>
+      <h1>영상 전송·미리보기 테스트</h1>
       <div className="dev-actions">
         <AccountControls session={session} onLogin={rememberAuthReturn} />
         {loading && <p role="status">계정 확인 중…</p>}
-        {!loading && !account && <button type="button" onClick={session.refresh}>계정 다시 확인</button>}
+        {!loading && !account && (
+          <Button type="button" variant="outline" onClick={session.refresh}>계정 다시 확인</Button>
+        )}
       </div>
       {!loading && !loggingOut && (developmentLogin || account?.member) && (
         <MediaWorkspace key={account?.member?.id ?? 'development'} developmentLogin={developmentLogin} />
       )}
-    </main>
+    </>
   )
 }

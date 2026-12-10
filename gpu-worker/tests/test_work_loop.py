@@ -56,9 +56,9 @@ class WorkLoopTests(unittest.TestCase):
         process.assert_called_once()
         self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handler)
 
-    def test_cli_passes_processor_and_retry_flag_to_loop(self):
+    def test_cli_passes_processor_to_loop(self):
         with TemporaryDirectory() as directory:
-            argv = ["bangpick-worker", "work-loop", "--work-dir", directory, "--retryable",
+            argv = ["bangpick-worker", "work-loop", "--work-dir", directory,
                     "--", sys.executable, "processor.py"]
             with patch.object(sys, "argv", argv), patch.object(cli, "Transfers", return_value=object()), \
                     patch.object(cli, "work_loop", side_effect=KeyboardInterrupt) as loop:
@@ -68,7 +68,7 @@ class WorkLoopTests(unittest.TestCase):
             args = loop.call_args.args[0]
             self.assertEqual(args.action, "work-loop")
             self.assertEqual(args.processor, [sys.executable, "processor.py"])
-            self.assertTrue(args.retryable)
+            self.assertFalse(hasattr(args, "retryable"))
 
 
 if __name__ == "__main__":

@@ -83,6 +83,7 @@ class MediaWorkerLocalFlowTests {
     @MockitoBean ObjectStorageClient ociClient;
     @LocalServerPort int port;
     @Autowired LocalObjectStore storage;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @TempDir Path workDir;
     private final ObjectMapper json = new ObjectMapper();
 
@@ -91,13 +92,13 @@ class MediaWorkerLocalFlowTests {
         HttpClient client = HttpClient.newBuilder().sslContext(storage.trustContext).build();
         JsonNode created = body(send(client, "POST", "/media/jobs", OWNER,
                 "{\"contentType\":\"video/mp4\",\"sizeBytes\":" + INPUT.length + "}"), 200);
-        String jobId = created.path("jobId").asText();
-        String inputUrl = created.path("transfer").path("url").asText();
+        String jobId = created.path("jobId").asString();
+        String inputUrl = created.path("transfer").path("url").asString();
         assertThat(client.send(HttpRequest.newBuilder(URI.create(inputUrl))
                 .PUT(HttpRequest.BodyPublishers.ofByteArray(INPUT)).build(), HttpResponse.BodyHandlers.discarding())
                 .statusCode()).isEqualTo(200);
         assertThat(body(send(client, "POST", "/media/jobs/" + jobId + "/input-complete", OWNER, null), 200)
-                .path("status").asText()).isEqualTo("QUEUED");
+                .path("status").asString()).isEqualTo("QUEUED");
         assertThat(send(client, "POST", "/internal/media/jobs/claim-next", OWNER, null).statusCode())
                 .isEqualTo(401);
 
@@ -126,13 +127,62 @@ class MediaWorkerLocalFlowTests {
         assertThat(workerOutput).contains("Claimed job " + jobId, "Result recorded for job " + jobId);
 
         assertThat(body(send(client, "GET", "/media/jobs/" + jobId, OWNER, null), 200)
-                .path("status").asText()).isEqualTo("RESULT_READY");
+                .path("status").asString()).isEqualTo("RESULT_READY");
         String previewUrl = body(send(client, "POST", "/media/jobs/" + jobId + "/preview", OWNER, null), 200)
-                .path("url").asText();
+                .path("url").asString();
         HttpResponse<byte[]> preview = client.send(HttpRequest.newBuilder(URI.create(previewUrl)).GET().build(),
                 HttpResponse.BodyHandlers.ofByteArray());
         assertThat(preview.statusCode()).isEqualTo(200);
         assertThat(preview.body()).isEqualTo(PLY);
+    }
+
+    @Test
+    void workerReportsStageFailureThroughBackendAndStopsBeforeResultUpload() throws Exception {
+        for (String code : java.util.List.of("FRAME_EXTRACTION_TIMEOUT", "COLMAP_MAPPING_TIMEOUT",
+                "TRAINING_TIMEOUT", "EXPORT_TIMEOUT")) {
+            HttpClient client = HttpClient.newBuilder().sslContext(storage.trustContext).build();
+            JsonNode created = body(send(client, "POST", "/media/jobs", OWNER,
+                    "{\"contentType\":\"video/mp4\",\"sizeBytes\":" + INPUT.length + "}"), 200);
+            String jobId = created.path("jobId").asString();
+            String inputUrl = created.path("transfer").path("url").asString();
+            assertThat(client.send(HttpRequest.newBuilder(URI.create(inputUrl))
+                    .PUT(HttpRequest.BodyPublishers.ofByteArray(INPUT)).build(), HttpResponse.BodyHandlers.discarding())
+                    .statusCode()).isEqualTo(200);
+            body(send(client, "POST", "/media/jobs/" + jobId + "/input-complete", OWNER, null), 200);
+
+            Path python = Path.of(System.getenv("BANGPICK_WORKER_E2E_PYTHON"));
+            Path source = Path.of("..", "gpu-worker", "src").toAbsolutePath().normalize();
+            // 실제 연산만 실패 예외로 대체하고, 실패 파일 생성과 보고는 실제 Worker로 실행함.
+            String processor = "import sys; from unittest.mock import patch; "
+                    + "from bangpick_worker import __main__ as cli; "
+                    + "from bangpick_worker.train_3dgs import TrainingError; "
+                    + "patch.object(cli, 'build_3d_scene', side_effect=TrainingError('injected failure', code='"
+                    + code + "')).start(); sys.argv=['worker', 'build-3d-scene']; cli.main()";
+            var command = new ProcessBuilder(python.toString(), "-m", "bangpick_worker", "process-next",
+                    "--work-dir", workDir.toString(), "--", python.toString(), "-c", processor);
+            command.redirectErrorStream(true);
+            command.environment().put("PYTHONPATH", source.toString());
+            command.environment().put("PYTHONIOENCODING", "utf-8");
+            command.environment().put("SSL_CERT_FILE", storage.certificate.toString());
+            command.environment().put("BANGPICK_API_URL", apiUrl());
+            command.environment().put("BANGPICK_MEDIA_WORKER_TOKEN", WORKER);
+            Process worker = command.start();
+            if (!worker.waitFor(30, TimeUnit.SECONDS)) {
+                worker.destroyForcibly();
+                worker.waitFor();
+                throw new AssertionError("Worker did not finish within 30 seconds");
+            }
+            String output = new String(worker.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            assertThat(worker.exitValue()).as(output).isEqualTo(1);
+            assertThat(output).contains(code).doesNotContain("Result recorded for job");
+            assertThat(body(send(client, "GET", "/media/jobs/" + jobId, OWNER, null), 200)
+                    .path("status").asString()).isEqualTo("FAILED");
+            assertThat(jdbc.queryForObject("SELECT last_error_code FROM media_jobs WHERE id = ?", String.class, jobId))
+                    .isEqualTo(code);
+            assertThat(jdbc.queryForObject("SELECT available_at FROM media_jobs WHERE id = ?", Long.class, jobId)).isNull();
+            assertThat(jdbc.queryForObject("SELECT result_key FROM media_jobs WHERE id = ?", String.class, jobId)).isNull();
+            body(send(client, "POST", "/media/jobs/" + jobId + "/preview", OWNER, null), 409);
+        }
     }
 
     private HttpResponse<String> send(HttpClient client, String method, String path, String token, String data)

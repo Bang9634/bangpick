@@ -6,15 +6,23 @@
 
 .dev-page h1 {
   margin: 12px 0 24px;
+  font-size: 1.75rem;
+  font-weight: 700;
 }
 
 .dev-page h2 {
-  margin: 0;
+  margin: 0 0 8px;
   font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.dev-page p {
+  margin: 12px 0;
 }
 
 .dev-page a {
   color: #205b47;
+  text-decoration: underline;
 }
 
 .dev-page section {
@@ -27,6 +35,8 @@
 
 .dev-links {
   padding-inline-start: 24px;
+  list-style: disc;
+  line-height: 2;
 }
 
 .dev-actions {
@@ -35,21 +45,6 @@
   align-items: center;
   gap: 8px;
   margin-top: 12px;
-}
-
-.dev-actions button {
-  padding: 8px 14px;
-  border: 1px solid #205b47;
-  border-radius: 6px;
-  background: #fff;
-  color: #205b47;
-  font: inherit;
-  cursor: pointer;
-}
-
-.dev-actions button:disabled {
-  opacity: 0.6;
-  cursor: wait;
 }
 
 .dev-actions [role="alert"] {

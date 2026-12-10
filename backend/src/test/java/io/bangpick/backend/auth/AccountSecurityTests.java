@@ -150,7 +150,7 @@ class AccountSecurityTests {
     @Test
     void queueRoutesAcceptOnlyTheirRoleTokenWithoutBrowserCsrf() throws Exception {
         String missingJob = "/api/internal/media/jobs/" + UUID.randomUUID();
-        String leaseBody = "{\"leaseId\":\"" + UUID.randomUUID() + "\",\"retryable\":true}";
+        String leaseBody = "{\"leaseId\":\"" + UUID.randomUUID() + "\",\"retryable\":false}";
         String worker = "Bearer " + WORKER_TOKEN;
         for (String route : List.of("/heartbeat", "/input-failed", "/processing-failed")) {
             mvc.perform(post(missingJob + route).contextPath("/api")

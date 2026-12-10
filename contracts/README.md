@@ -33,25 +33,54 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 | Worker | `POST /api/internal/media/jobs/claim-next` | 본문 없음 | `{jobId, leaseId, leaseExpiresAt}` 또는 대기 작업이 없으면 `204 No Content` |
 | Worker | `POST /api/internal/media/jobs/{jobId}/claim` | `{leaseId: null}` 또는 기존 `leaseId` | `{leaseId, leaseExpiresAt, extension, transfer}` |
 | Worker | `POST /api/internal/media/jobs/{jobId}/input-failed` | `{leaseId, retryable}` | `{jobId, status}` (`QUEUED` 또는 `FAILED`) |
-| Worker | `POST /api/internal/media/jobs/{jobId}/processing-failed` | `{leaseId, retryable}`, 등록 기준 미달 시 `{code, matching, registeredImages, totalImages}` 추가 | `{jobId, status}` (`QUEUED` 또는 `FAILED`) |
+| Worker | `POST /api/internal/media/jobs/{jobId}/processing-failed` | `{leaseId, retryable: false, code?}`, 등록 기준 미달 시 장수·매칭 정보 추가 | `{jobId, status}` (`FAILED`) |
 | 운영자 | `POST /api/internal/media/jobs/{jobId}/recover-expired` | `{leaseId, previousExecutionStopped: true, retryable}` | `{jobId, status}` (`QUEUED` 또는 `FAILED`) |
 | Worker | `POST /api/internal/media/jobs/{jobId}/heartbeat` | `{leaseId}` | `{leaseExpiresAt}` |
 | Worker | `POST /api/internal/media/jobs/{jobId}/result-upload` | `{leaseId, sizeBytes}` | `transfer` |
 | Worker | `POST /api/internal/media/jobs/{jobId}/result-complete` | `{leaseId}` | `{jobId, status}` |
 
-작업 조회의 `attemptCount`는 지금까지 점유된 횟수입니다. `errorCode`는 재시도를 기다리는 `QUEUED`(`attemptCount > 0`) 또는 `FAILED`일 때만 마지막 실패 코드(`INPUT_DOWNLOAD_FAILED`, `PROCESSING_FAILED`, `INSUFFICIENT_REGISTERED_IMAGES`, `LEASE_EXPIRED`)를 담고, 그 밖의 상태에서는 `null`입니다. 새 점유가 시작되면 이전 시도의 코드는 응답에 나타나지 않습니다. `retryAvailableAt`은 재시도를 기다리는 `QUEUED`일 때 다시 선택될 수 있는 ISO 8601 시각이며 그 밖에는 `null`입니다. 이미 지난 시각일 수 있습니다. 코드는 표시 문구가 아니므로 사용자 안내 문구는 브라우저에서 정합니다. 다른 응답의 `{jobId, status}` 형식은 바뀌지 않습니다.
+작업 조회의 `attemptCount`는 지금까지 점유된 횟수입니다. `errorCode`는 재시도를 기다리는 `QUEUED`(`attemptCount > 0`) 또는 `FAILED`일 때 마지막 실패 코드를 담고, 그 밖의 상태에서는 `null`입니다. 실패 코드에는 `INPUT_DOWNLOAD_FAILED`, `LEASE_EXPIRED`, [처리 실패 보고](#처리-실패-보고)의 코드가 포함됩니다. 새 점유가 시작되면 이전 시도의 코드는 응답에 나타나지 않습니다. `retryAvailableAt`은 재시도를 기다리는 `QUEUED`일 때 다시 선택될 수 있는 ISO 8601 시각이며 그 밖에는 `null`입니다. 이미 지난 시각일 수 있습니다. 사용자 안내 문구는 브라우저에서 정합니다. 다른 응답의 `{jobId, status}` 형식은 바뀌지 않습니다.
 
 `transfer`는 `{url, method, expiresAt, sizeBytes}`입니다. `url` 전체를 변경 없이 사용합니다. `PUT`은 multipart 폼이 아닌 **파일 바이트 자체**를 보냅니다. 만료는 ISO 8601 시각입니다. 전송 URL·토큰을 기록하거나 공유하지 않습니다. 응답에는 `Cache-Control: no-store`가 붙습니다.
 
 원본은 MP4, MOV, WebM·최대 512 MiB, 결과는 PLY·최대 256 MiB입니다. 백엔드는 URL 발급 시 요청 크기를 검증하고, 완료 보고 시 저장 객체의 크기와 비교합니다. PAR 자체는 파일 크기를 강제하지 않습니다. 백엔드의 확인 범위는 객체 메타데이터이며, 영상 디코딩이나 파일 내용 검사는 포함하지 않습니다.
 
-- 상태: `UPLOADING → QUEUED → PROCESSING → RESULT_READY`. 입력 다운로드 또는 처리 실패를 보고하면 `PROCESSING → QUEUED`(재시도) 또는 `PROCESSING → FAILED`(최종 실패)가 됩니다. `RESULT_READY`는 **파일 저장 확인**을 뜻하며, 소유자에게만 미리보기를 허용합니다. 검수 승인이나 공개를 의미하지 않습니다.
+- 상태: `UPLOADING → QUEUED → PROCESSING → RESULT_READY`. 입력 다운로드 실패는 조건에 따라 `PROCESSING → QUEUED` 또는 `FAILED`, 처리 실패는 `PROCESSING → FAILED`로 전환합니다. `RESULT_READY`는 **파일 저장 확인**을 뜻하며, 소유자에게만 미리보기를 허용합니다. 검수 승인이나 공개를 의미하지 않습니다.
 - 자동 점유는 실행 가능한 `QUEUED` 작업을 `queued_at`, 작업 ID 순으로 선택하고 한 트랜잭션에서 `PROCESSING`으로 바꿉니다. `available_at`이 미래인 작업과 다른 Worker가 잠근 행은 점유하지 않습니다. 선택 후 받은 `leaseId`로 지정 작업의 `/claim`을 호출하면 원본 읽기 URL을 받습니다. `leaseId`가 있는 `/claim` 요청은 현재 유효한 점유의 읽기 URL 갱신에만 사용하며, 작업이 재대기 중이면 이전 `leaseId`로 요청해도 `409`를 반환하고 새 시도를 만들지 않습니다. 작업 ID를 지정하고 `leaseId: null`을 보내는 기존 수동 점유는 `QUEUED` 작업에만 허용하며, 이 경로에는 대기 순서가 적용되지 않습니다. 만료된 `PROCESSING` 작업은 기존 점유 ID나 새 점유 요청으로 재점유할 수 없고 `409`를 반환합니다.
-- 새 점유마다 `attempt_count`가 증가하고 최대 3번 점유할 수 있습니다. `input-failed`와 `processing-failed`는 현재 유효한 점유 ID로 결과 업로드 전에만 호출할 수 있습니다. `retryable: true`이면 첫 실패 후 30초, 두 번째 실패 후 60초에 다시 선택할 수 있고 세 번째에는 `FAILED`가 됩니다. `retryable: false`이면 바로 `FAILED`입니다. 같은 점유 ID·실패 종류의 보고를 재요청해도 상태를 다시 변경하지 않습니다. 두 종류는 DB에 각각 `INPUT_DOWNLOAD_FAILED`, `PROCESSING_FAILED`로 기록하며, 다른 종류로 재요청하면 거부합니다. `processing-failed`에 `code`를 보내면 네 필드가 모두 필요합니다. 현재 허용하는 값은 `code: "INSUFFICIENT_REGISTERED_IMAGES"`, `matching: "sequential" | "exhaustive"`, `0 ≤ registeredImages ≤ totalImages`, `totalImages > 0`이며, 같은 입력으로 재시도해도 결과가 같으므로 `retryable: false`만 받고 작업을 `FAILED`로 기록합니다. 이 경우 오류 코드는 `INSUFFICIENT_REGISTERED_IMAGES`로 저장하고 등록 장수는 저장하지 않습니다. 그 밖의 `code`나 범위를 벗어난 값은 `400`입니다. 대기 시각은 초 단위이므로 같은 초에 대기 상태가 된 작업은 작업 ID 순으로 처리합니다. 이 API만으로 GPU 전체의 동시 실행 수가 제한되거나 만료 작업이 자동 복구되지는 않습니다. 큐 V3 이전 대기 작업의 `queued_at = 0`은 실제 접수 시각이 아니라 시각 미상 표시값입니다.
+- 새 점유마다 `attempt_count`가 증가하고 최대 3번 점유할 수 있습니다. `input-failed`와 `processing-failed`는 현재 유효한 점유 ID로 결과 업로드 전에만 호출할 수 있습니다. 같은 점유 ID·오류 코드의 보고를 재요청하면 기존 결과를 반환하며 시도 횟수를 늘리지 않습니다. 다른 오류 코드나 새 점유 후의 이전 보고는 거부합니다.
+- 입력 실패의 `retryable: true`는 첫 실패 후 30초, 두 번째 실패 후 60초 뒤 재점유를 허용하고 세 번째에는 `FAILED`로 전환합니다. `false`는 즉시 `FAILED`입니다. DB 오류 코드는 `INPUT_DOWNLOAD_FAILED`입니다. 처리 실패는 아래 [처리 실패 보고](#처리-실패-보고)에 따라 `retryable: false`만 받습니다.
+- 대기 시각은 초 단위이므로 같은 초에 대기 상태가 된 작업은 작업 ID 순으로 처리합니다. 이 API만으로 GPU 전체의 동시 실행 수가 제한되거나 만료 작업이 자동 복구되지는 않습니다. 큐 V3 이전 대기 작업의 `queued_at = 0`은 실제 접수 시각이 아니라 시각 미상 표시값입니다.
 - URL은 읽기 5분, 쓰기 최대 15분입니다. Worker 점유는 6시간이며 활성 점유 ID를 보관해야 합니다. 점유 만료만으로는 이전 GPU 계산이 중단됐다고 보지 않으므로 작업은 `PROCESSING`에 남습니다. 이전 실행이 중단됐음을 운영자가 확인했을 때만 별도 복구 토큰으로 `recover-expired`를 호출합니다. `previousExecutionStopped: true`는 필수 선언이며 백엔드가 GPU 실행을 직접 검증하지는 않습니다. 기존 점유 ID가 일치하고 이미 만료됐을 때에만 복구할 수 있습니다. `retryable: true`는 남은 시도가 있으면 기존 30초·60초 지연 후 `QUEUED`, 한도에 도달하면 `FAILED`로 전환하며 `false`는 즉시 `FAILED`입니다. 복구 시 이전 결과 쓰기 권한을 회수하고 결과 키를 지웁니다. 같은 점유 ID의 복구 요청은 중복 적용하지 않고, 새 점유가 시작된 뒤에는 이전 요청을 거부합니다. 결과 URL을 재발급하면 새 저장 키를 사용합니다.
 - `heartbeat`는 현재 `PROCESSING` 작업의 유효한 점유 ID에만 허용하고, 점유 만료 시각을 최소 호출 시점 6시간 뒤까지 연장합니다. 이미 만료됐거나 완료·실패한 작업의 점유는 되살리지 않습니다. 점유 횟수는 늘어나지 않습니다. Worker의 단발 명령은 한 번만 갱신하고, `run-process`와 `process-next`는 로컬 처리 명령 실행 중 60초마다 호출합니다.
 - 상태 코드는 요청 형식 오류 `400`, 인증 실패 `401`, 없거나 소유자가 아닌 작업 `404`, 미완료·권한 없는 점유·크기 불일치 등 상태 충돌 `409`, 스토리지 오류 `502`입니다. 완료 요청은 동일 작업/점유에서 다시 호출할 수 있습니다. 잘못된 원본을 다시 올리려면 새 작업을 생성합니다.
 
+### 처리 실패 보고
+
+`processing-failed`의 `retryable`은 필수이며 `false`만 허용합니다. `true`·누락은 `400`이고 작업 상태를 변경하지 않습니다. 연산 실패의 원인을 확인하지 않은 자동 재시도는 하지 않습니다. 입력 다운로드의 일시 오류 재시도와 운영자의 만료 복구 정책은 유지합니다.
+
+- 상세 필드가 모두 없으면 기존 일반 오류 코드 `PROCESSING_FAILED`로 저장합니다.
+- 일반 단계 실패는 허용된 `code`를 보내고 등록 장수·매칭 필드는 생략합니다.
+- `INSUFFICIENT_REGISTERED_IMAGES`는 `matching: "sequential" | "exhaustive"`, 정수 `registeredImages`, 정수 `totalImages`를 함께 보냅니다. `totalImages > 0`, `0 ≤ registeredImages ≤ totalImages`를 만족해야 합니다.
+- 알 수 없는 코드, 기준 미달 정보의 누락·범위 오류, 다른 코드에 등록 정보를 섞은 요청은 `400`입니다.
+- 수용한 실패는 `FAILED`, `last_error_code`에 코드 저장, 재시도 시각 제거로 처리합니다. 등록 장수와 매칭 방식은 요청 검증에만 사용하며 DB에 저장하거나 조회 응답으로 제공하지 않습니다. 사용자 승인 재처리 API도 아직 구현하지 않았습니다.
+
+| 구분 | 허용 오류 코드 |
+| --- | --- |
+| 일반 처리 | `PROCESSING_FAILED` |
+| 전처리 | `PREPROCESS_FAILED`, `INPUT_VIDEO_NOT_FOUND`, `INVALID_PREPROCESS_SETTINGS`, `FRAME_OUTPUT_EXISTS`, `FFMPEG_NOT_FOUND`, `FRAME_EXTRACTION_FAILED`, `FRAME_EXTRACTION_TIMEOUT`, `NO_EXTRACTED_FRAMES` |
+| COLMAP | `COLMAP_FAILED`, `INVALID_COLMAP_SETTINGS`, `COLMAP_NOT_FOUND`, `COLMAP_COMMAND_FAILED`, `COLMAP_COMMAND_TIMEOUT`, `COLMAP_FEATURE_EXTRACTION_FAILED`, `COLMAP_FEATURE_EXTRACTION_TIMEOUT`, `COLMAP_MATCHING_FAILED`, `COLMAP_MATCHING_TIMEOUT`, `COLMAP_MAPPING_FAILED`, `COLMAP_MAPPING_TIMEOUT`, `INSUFFICIENT_REGISTERED_IMAGES` |
+| 학습 입력·환경 | `INVALID_TRAINING_SETTINGS`, `INVALID_NERFSTUDIO_SETTINGS`, `TRAINING_IMAGES_NOT_FOUND`, `COLMAP_MODEL_FILES_MISSING`, `TRAINING_OUTPUT_EXISTS`, `NERFSTUDIO_NOT_FOUND`, `NERFSTUDIO_FAILED`, `NERFSTUDIO_TIMEOUT` |
+| 학습·내보내기 | `TRAINING_FAILED`, `TRAINING_TIMEOUT`, `TRAINING_CONFIG_NOT_FOUND`, `TRAINING_CHECKPOINT_NOT_FOUND`, `EXPORT_FAILED`, `EXPORT_TIMEOUT` |
+| PLY 검증 | `PLY_NOT_FOUND`, `INVALID_PLY_HEADER`, `INVALID_GAUSSIAN_DATA`, `PLY_SIZE_MISMATCH` |
+
+새 코드 추가 시 Worker 생성 코드·백엔드 허용 목록·이 계약·테스트를 함께 확인합니다. 브라우저에 표시할 안내 문구와 후속 조치는 코드와 구분합니다.
+
 ## 로컬 처리 명령 인터페이스
 
-Worker의 `process-next`는 신뢰할 수 있는 로컬 명령을 작업 폴더에서 실행합니다. 환경 변수 `BANGPICK_INPUT_VIDEO`는 다운로드한 원본 영상의 절대 경로, `BANGPICK_OUTPUT_PLY`는 이번 점유 ID 전용 `room.ply`의 절대 경로입니다. 명령은 파일 쓰기를 완료하고 종료 코드 0을 반환해야 Worker가 결과 업로드를 시작합니다. Worker API 토큰은 처리 명령에 전달하지 않습니다. 명령 실패나 결과 누락은 처리 실패로 보고하며, 업로드 이후 오류는 자동 재대기시키지 않습니다. 명령 인자의 `{matching}`은 점유 응답의 `matching` 값으로 바뀌고, 값이 없으면 `sequential`입니다. 현재 `claim-next` 응답에는 이 필드가 없습니다. 명령이 0이 아닌 코드로 끝나면서 출력 PLY와 같은 폴더에 `failure.json`(`{code, matching, registeredImages, totalImages}`)을 남기면 Worker는 그 내용을 `processing-failed`에 담아 보고합니다. 실행 예와 재시도 방법은 [Worker 안내](../gpu-worker/README.md)에 있습니다.
+Worker의 `process-next`는 신뢰할 수 있는 로컬 명령을 작업 폴더에서 실행합니다. 환경 변수 `BANGPICK_INPUT_VIDEO`는 다운로드한 원본 영상의 절대 경로, `BANGPICK_OUTPUT_PLY`는 이번 점유 ID 전용 `room.ply`의 절대 경로입니다. 명령은 파일 쓰기를 완료하고 종료 코드 0을 반환해야 Worker가 결과 업로드를 시작합니다. Worker API 토큰은 처리 명령에 전달하지 않습니다. 명령 실패나 결과 누락은 자동 재시도 없는 처리 실패로 보고하며, 업로드 이후 오류는 자동 재대기시키지 않습니다.
+
+명령 인자의 `{matching}`은 점유 응답의 `matching` 값으로 바뀌고, 값이 없으면 `exhaustive`입니다. 명시된 `sequential`은 유지합니다. 현재 백엔드 `claim-next` 응답에는 이 필드가 없습니다.
+
+명령이 0이 아닌 코드로 끝나면서 출력 PLY와 같은 폴더에 `failure.json`을 남기면 Worker는 형식을 검사해 `processing-failed`에 담아 보고합니다. 기본 필드는 `{code}`이고 등록 기준 미달일 때만 `{matching, registeredImages, totalImages}`를 추가합니다. 유효한 파일이 없으면 상세 코드 없는 일반 처리 실패로 보고합니다. 허용 코드 검증은 백엔드가 수행하며 보고 거부·응답 불확실 시 Worker는 다음 작업으로 넘어가지 않습니다.
+
+Linux에서는 처리 명령을 별도 세션으로 실행하고 같은 프로세스 그룹을 종료 대상으로 삼습니다. 정상·실패 종료 뒤에도 정리 함수를 호출합니다. 세션 이탈·Worker 강제 종료·실제 Linux GPU 서버에서의 종료 보장은 미검증 범위이며, 점유 만료만으로 실행 종료를 판단하지 않습니다. 실행 예·운영체제별 제약·제한 시간은 [Worker 안내](../gpu-worker/README.md)에 있습니다.

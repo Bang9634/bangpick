@@ -1,10 +1,12 @@
 import os
+import subprocess
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
+from bangpick_worker import supervisor
 from bangpick_worker.supervisor import local_processing_slot, supervise
 from bangpick_worker.transfers import TransferError
 
@@ -76,6 +78,109 @@ class SupervisorTests(unittest.TestCase):
             with self.assertRaisesRegex(TransferError, "Specify a processing command"):
                 supervise("job-1", "lease-1", work_dir, [], backend)
             self.assertEqual(backend.calls, [])
+
+
+    def test_linux_cleanup_targets_group_after_parent_exit(self):
+        process = Mock(pid=12345)
+        process.poll.return_value = 0
+        process.wait.return_value = 0
+
+        with (
+            patch.object(supervisor.os, "name", "posix"),
+            patch.object(supervisor.os, "killpg", create=True) as kill_group,
+            patch.object(supervisor.signal, "SIGKILL", 9, create=True),
+        ):
+            supervisor._stop_process(process)
+
+        self.assertEqual(kill_group.call_args_list, [
+            call(12345, supervisor.signal.SIGTERM),
+            call(12345, 9),
+        ])
+        process.poll.assert_not_called()
+
+    def test_linux_cleanup_forces_stop_after_wait_timeout(self):
+        process = Mock(pid=12345)
+        process.wait.side_effect = [
+            subprocess.TimeoutExpired("processor", 5),
+            -9,
+        ]
+
+        with (
+            patch.object(supervisor.os, "name", "posix"),
+            patch.object(supervisor.os, "killpg", create=True) as kill_group,
+            patch.object(supervisor.signal, "SIGKILL", 9, create=True),
+        ):
+            supervisor._stop_process(process)
+
+        kill_group.assert_any_call(12345, 9)
+        self.assertEqual(process.wait.call_count, 2)
+
+    def test_linux_cleanup_accepts_already_missing_group(self):
+        process = Mock(pid=12345)
+        process.wait.return_value = 0
+
+        with (
+            patch.object(supervisor.os, "name", "posix"),
+            patch.object(supervisor.os, "killpg", create=True,
+                         side_effect=ProcessLookupError) as kill_group,
+            patch.object(supervisor.signal, "SIGKILL", 9, create=True),
+        ):
+            supervisor._stop_process(process)
+
+        self.assertEqual(kill_group.call_count, 2)
+        process.wait.assert_called_with(timeout=5)
+
+    def test_linux_cleanup_permission_failure_is_not_ignored(self):
+        process = Mock(pid=12345)
+
+        with (
+            patch.object(supervisor.os, "name", "posix"),
+            patch.object(supervisor.os, "killpg", create=True,
+                         side_effect=PermissionError("denied")),
+        ):
+            with self.assertRaises(PermissionError):
+                supervisor._stop_process(process)
+
+    def test_completed_command_is_cleaned_before_return(self):
+        for exit_code in (0, 7):
+            with self.subTest(exit_code=exit_code), TemporaryDirectory() as temporary:
+                work_dir = Path(temporary)
+                job_dir = work_dir / "job-1"
+                job_dir.mkdir()
+                (job_dir / "source.mp4").write_bytes(b"video")
+                process = Mock()
+                process.wait.return_value = exit_code
+
+                with (
+                    patch.object(supervisor.subprocess, "Popen", return_value=process),
+                    patch.object(supervisor, "_stop_process") as stop_process,
+                ):
+                    result = supervise(
+                        "job-1", "lease-1", work_dir,
+                        ["processor"], RecordingBackend(),
+                    )
+                    stop_process.assert_called_once_with(process)
+                    self.assertEqual(result, exit_code)
+
+    def test_cleanup_failure_does_not_return_success(self):
+        with TemporaryDirectory() as temporary:
+            work_dir = Path(temporary)
+            job_dir = work_dir / "job-1"
+            job_dir.mkdir()
+            (job_dir / "source.mp4").write_bytes(b"video")
+            process = Mock()
+            process.wait.return_value = 0
+
+            with (
+                patch.object(supervisor.subprocess, "Popen", return_value=process),
+                patch.object(supervisor, "_stop_process",
+                             side_effect=TransferError("Cleanup failed")),
+            ):
+                with self.assertRaisesRegex(TransferError, "Cleanup failed"):
+                    supervise(
+                        "job-1", "lease-1", work_dir,
+                        ["processor"], RecordingBackend(),
+                    )
 
 
 if __name__ == "__main__":

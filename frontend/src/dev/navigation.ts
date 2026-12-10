@@ -18,21 +18,20 @@ export function rememberAuthReturn(event: MouseEvent<HTMLAnchorElement>) {
   }
 }
 
-export function currentDevPath() {
+/** 개발 페이지에서 시작한 로그인이면 백엔드가 홈으로 보내는 OAuth 복귀 주소를 복원한다. */
+export function restoreDevAuthReturn() {
   const { pathname, search } = window.location
-  if (pathname !== '/') return pathname.replace(/\/$/, '')
+  if (pathname !== '/') return
 
   let returnPath: string | null
   try {
     returnPath = sessionStorage.getItem(authReturnKey)
     if (returnPath === '1') returnPath = DEV_AUTH
-    if (returnPath !== DEV_AUTH && returnPath !== DEV_MEDIA) return pathname
+    if (returnPath !== DEV_AUTH && returnPath !== DEV_MEDIA) return
     sessionStorage.removeItem(authReturnKey)
   } catch {
-    return pathname
+    return
   }
 
-  // The backend sends both OAuth outcomes to the home page.
   window.history.replaceState(window.history.state, '', returnPath + search)
-  return returnPath
 }

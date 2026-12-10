@@ -142,7 +142,7 @@ class MediaTransferTests {
         send(409, workerPath + "/input-failed", WORKER,
                 Map.of("leaseId", lease, "retryable", true));
         send(409, workerPath + "/processing-failed", WORKER,
-                Map.of("leaseId", lease, "retryable", true));
+                Map.of("leaseId", lease, "retryable", false));
         String previousKey = storage.permissions(firstResultUrl).key();
         storage.put(firstResultUrl, 79);
         send(409, workerPath + "/result-complete", WORKER, Map.of("leaseId", lease));
@@ -215,7 +215,7 @@ class MediaTransferTests {
     void confirmedExpiredExecutionCanBeRecoveredWithoutReusingItsResult() throws Exception {
         String id = queueVideo();
         String workerPath = "/internal/media/jobs/" + id;
-        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asText();
+        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
         String resultUrl = url(body(send(200, workerPath + "/result-upload", WORKER,
                 Map.of("leaseId", lease, "sizeBytes", 80))));
         storage.put(resultUrl, 80);
@@ -235,7 +235,7 @@ class MediaTransferTests {
                 Map.of("leaseId", UUID.randomUUID().toString(), "previousExecutionStopped", true, "retryable", true));
         long beforeRecovery = Instant.now().getEpochSecond();
         assertThat(body(send(200, workerPath + "/recover-expired", RECOVERY, confirmation))
-                .path("status").asText()).isEqualTo("QUEUED");
+                .path("status").asString()).isEqualTo("QUEUED");
         Long availableAt = jdbc.queryForObject("SELECT available_at FROM media_jobs WHERE id = ?", Long.class, id);
         assertThat(availableAt).isBetween(beforeRecovery + 30, beforeRecovery + 32);
         assertThat(storage.permissions(resultUrl)).isNull();
@@ -246,14 +246,14 @@ class MediaTransferTests {
         assertThat(jdbc.queryForObject("SELECT attempt_count FROM media_jobs WHERE id = ?", Integer.class, id))
                 .isEqualTo(1);
         assertThat(body(send(200, workerPath + "/recover-expired", RECOVERY, confirmation))
-                .path("status").asText()).isEqualTo("QUEUED");
+                .path("status").asString()).isEqualTo("QUEUED");
         assertThat(jdbc.queryForObject("SELECT available_at FROM media_jobs WHERE id = ?", Long.class, id))
                 .isEqualTo(availableAt);
         send(409, workerPath + "/claim", WORKER, Map.of());
         send(409, workerPath + "/result-complete", WORKER, Map.of("leaseId", lease));
 
         jdbc.update("UPDATE media_jobs SET available_at = 0 WHERE id = ?", id);
-        String newLease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asText();
+        String newLease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
         assertThat(newLease).isNotEqualTo(lease);
         send(409, workerPath + "/recover-expired", RECOVERY, confirmation);
     }
@@ -263,12 +263,12 @@ class MediaTransferTests {
         String id = queueVideo();
         String workerPath = "/internal/media/jobs/" + id;
         for (int attempt = 1; attempt <= 3; attempt++) {
-            String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asText();
+            String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
             jdbc.update("UPDATE media_jobs SET lease_expires = 0 WHERE id = ?", id);
             String expected = attempt < 3 ? "QUEUED" : "FAILED";
             assertThat(body(send(200, workerPath + "/recover-expired", RECOVERY,
                     Map.of("leaseId", lease, "previousExecutionStopped", true, "retryable", true)))
-                    .path("status").asText()).isEqualTo(expected);
+                    .path("status").asString()).isEqualTo(expected);
             if (attempt < 3) {
                 jdbc.update("UPDATE media_jobs SET available_at = 0 WHERE id = ?", id);
             }
@@ -283,15 +283,15 @@ class MediaTransferTests {
     void operatorCanFinishAnExpiredAttemptWithoutRetry() throws Exception {
         String id = queueVideo();
         String workerPath = "/internal/media/jobs/" + id;
-        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asText();
+        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
         jdbc.update("UPDATE media_jobs SET lease_expires = 0 WHERE id = ?", id);
         send(400, workerPath + "/recover-expired", RECOVERY,
                 Map.of("leaseId", lease, "previousExecutionStopped", true));
         assertThat(body(send(200, workerPath + "/recover-expired", RECOVERY,
                 Map.of("leaseId", lease, "previousExecutionStopped", true, "retryable", false)))
-                .path("status").asText()).isEqualTo("FAILED");
+                .path("status").asString()).isEqualTo("FAILED");
         assertThat(jdbc.queryForObject("SELECT available_at FROM media_jobs WHERE id = ?", Long.class, id)).isNull();
-        assertThat(body(send(200, "/media/jobs/" + id, OWNER, null)).path("status").asText())
+        assertThat(body(send(200, "/media/jobs/" + id, OWNER, null)).path("status").asString())
                 .isEqualTo("FAILED");
     }
 
@@ -307,20 +307,20 @@ class MediaTransferTests {
 
         send(401, "/internal/media/jobs/claim-next", OWNER, Map.of());
         var first = body(send(200, "/internal/media/jobs/claim-next", WORKER, Map.of()));
-        assertThat(first.path("jobId").asText()).isEqualTo(oldestReady);
+        assertThat(first.path("jobId").asString()).isEqualTo(oldestReady);
         assertThat(jdbc.queryForObject("SELECT attempt_count FROM media_jobs WHERE id = ?", Integer.class, oldestReady))
                 .isEqualTo(1);
         var resumed = body(send(200, "/internal/media/jobs/" + oldestReady + "/claim", WORKER,
-                Map.of("leaseId", first.path("leaseId").asText())));
-        assertThat(resumed.path("leaseId").asText()).isEqualTo(first.path("leaseId").asText());
+                Map.of("leaseId", first.path("leaseId").asString())));
+        assertThat(resumed.path("leaseId").asString()).isEqualTo(first.path("leaseId").asString());
         assertThat(jdbc.queryForObject("SELECT attempt_count FROM media_jobs WHERE id = ?", Integer.class, oldestReady))
                 .isEqualTo(1);
 
         var second = body(send(200, "/internal/media/jobs/claim-next", WORKER, Map.of()));
-        assertThat(second.path("jobId").asText()).isEqualTo(newerReady);
+        assertThat(second.path("jobId").asString()).isEqualTo(newerReady);
         send(204, "/internal/media/jobs/claim-next", WORKER, Map.of());
         jdbc.update("UPDATE media_jobs SET available_at = 0 WHERE id = ?", delayed);
-        assertThat(body(send(200, "/internal/media/jobs/claim-next", WORKER, Map.of())).path("jobId").asText())
+        assertThat(body(send(200, "/internal/media/jobs/claim-next", WORKER, Map.of())).path("jobId").asString())
                 .isEqualTo(delayed);
     }
 
@@ -343,7 +343,7 @@ class MediaTransferTests {
             assertThat(List.of(firstResponse.statusCode(), secondResponse.statusCode()))
                     .containsExactlyInAnyOrder(200, 204);
             var claimed = firstResponse.statusCode() == 200 ? firstResponse : secondResponse;
-            assertThat(body(claimed).path("jobId").asText()).isEqualTo(jobId);
+            assertThat(body(claimed).path("jobId").asString()).isEqualTo(jobId);
         }
         assertThat(jdbc.queryForObject("SELECT attempt_count FROM media_jobs WHERE id = ?", Integer.class, jobId))
                 .isEqualTo(1);
@@ -353,12 +353,12 @@ class MediaTransferTests {
     void retryableInputFailuresBackOffAndStopAfterThreeAttempts() throws Exception {
         String id = queueVideo();
         String workerPath = "/internal/media/jobs/" + id;
-        String firstLease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asText();
+        String firstLease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
         long beforeFirstFailure = Instant.now().getEpochSecond();
         assertThat(body(send(200, workerPath + "/input-failed", WORKER,
-                Map.of("leaseId", firstLease, "retryable", true))).path("status").asText()).isEqualTo("QUEUED");
+                Map.of("leaseId", firstLease, "retryable", true))).path("status").asString()).isEqualTo("QUEUED");
         assertThat(body(send(200, workerPath + "/input-failed", WORKER,
-                Map.of("leaseId", firstLease, "retryable", true))).path("status").asText()).isEqualTo("QUEUED");
+                Map.of("leaseId", firstLease, "retryable", true))).path("status").asString()).isEqualTo("QUEUED");
         assertThat(jdbc.queryForObject("SELECT available_at FROM media_jobs WHERE id = ?", Long.class, id))
                 .isBetween(beforeFirstFailure + 30, beforeFirstFailure + 32);
         assertThat(jdbc.queryForObject("SELECT lease_id FROM media_jobs WHERE id = ?", String.class, id)).isNull();
@@ -369,19 +369,19 @@ class MediaTransferTests {
                 Map.of("leaseId", UUID.randomUUID().toString(), "retryable", true));
 
         jdbc.update("UPDATE media_jobs SET available_at = 0 WHERE id = ?", id);
-        String secondLease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asText();
+        String secondLease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
         send(409, workerPath + "/input-failed", WORKER,
                 Map.of("leaseId", firstLease, "retryable", true));
         long beforeSecondFailure = Instant.now().getEpochSecond();
         assertThat(body(send(200, workerPath + "/input-failed", WORKER,
-                Map.of("leaseId", secondLease, "retryable", true))).path("status").asText()).isEqualTo("QUEUED");
+                Map.of("leaseId", secondLease, "retryable", true))).path("status").asString()).isEqualTo("QUEUED");
         assertThat(jdbc.queryForObject("SELECT available_at FROM media_jobs WHERE id = ?", Long.class, id))
                 .isBetween(beforeSecondFailure + 60, beforeSecondFailure + 62);
 
         jdbc.update("UPDATE media_jobs SET available_at = 0 WHERE id = ?", id);
-        String thirdLease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asText();
+        String thirdLease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
         assertThat(body(send(200, workerPath + "/input-failed", WORKER,
-                Map.of("leaseId", thirdLease, "retryable", true))).path("status").asText()).isEqualTo("FAILED");
+                Map.of("leaseId", thirdLease, "retryable", true))).path("status").asString()).isEqualTo("FAILED");
         assertThat(jdbc.queryForObject("SELECT attempt_count FROM media_jobs WHERE id = ?", Integer.class, id))
                 .isEqualTo(3);
         assertThat(jdbc.queryForObject("SELECT available_at FROM media_jobs WHERE id = ?", Long.class, id)).isNull();
@@ -393,7 +393,7 @@ class MediaTransferTests {
         String id = queueVideo();
         String workerPath = "/internal/media/jobs/" + id;
         String firstLease = body(send(200, workerPath + "/claim", WORKER, Map.of()))
-                .path("leaseId").asText();
+                .path("leaseId").asString();
         send(200, workerPath + "/input-failed", WORKER,
                 Map.of("leaseId", firstLease, "retryable", true));
         jdbc.update("UPDATE media_jobs SET available_at = 0 WHERE id = ?", id);
@@ -407,7 +407,7 @@ class MediaTransferTests {
                 .isEqualTo(1);
 
         String secondLease = body(send(200, workerPath + "/claim", WORKER, Map.of()))
-                .path("leaseId").asText();
+                .path("leaseId").asString();
         assertThat(secondLease).isNotEqualTo(firstLease);
         assertThat(jdbc.queryForObject("SELECT attempt_count FROM media_jobs WHERE id = ?", Integer.class, id))
                 .isEqualTo(2);
@@ -417,12 +417,12 @@ class MediaTransferTests {
     void permanentInputFailureStopsAfterOneAttempt() throws Exception {
         String id = queueVideo();
         String workerPath = "/internal/media/jobs/" + id;
-        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asText();
+        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
         send(400, workerPath + "/input-failed", WORKER, Map.of("leaseId", lease));
         assertThat(body(send(200, workerPath + "/input-failed", WORKER,
-                Map.of("leaseId", lease, "retryable", false))).path("status").asText()).isEqualTo("FAILED");
+                Map.of("leaseId", lease, "retryable", false))).path("status").asString()).isEqualTo("FAILED");
         var failed = body(send(200, "/media/jobs/" + id, OWNER, null));
-        assertThat(failed.path("status").asText()).isEqualTo("FAILED");
+        assertThat(failed.path("status").asString()).isEqualTo("FAILED");
         assertThat(failed.path("errorCode").asString()).isEqualTo("INPUT_DOWNLOAD_FAILED");
         assertThat(failed.path("retryAvailableAt").isNull()).isTrue();
         assertThat(jdbc.queryForObject("SELECT attempt_count FROM media_jobs WHERE id = ?", Integer.class, id))
@@ -436,7 +436,7 @@ class MediaTransferTests {
     void registrationFailureRejectsAutomaticRetryThenRecordsReason() throws Exception {
         String id = queueVideo();
         String workerPath = "/internal/media/jobs/" + id;
-        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asText();
+        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
         var report = new java.util.HashMap<String, Object>(Map.of(
                 "leaseId", lease, "retryable", true, "code", "INSUFFICIENT_REGISTERED_IMAGES",
                 "matching", "sequential", "registeredImages", 2, "totalImages", 495));
@@ -458,39 +458,85 @@ class MediaTransferTests {
     }
 
     @Test
-    void processingFailureUsesCurrentLeaseAndRetryPolicy() throws Exception {
+    void processingFailureRejectsRetryAndRecordsTerminalFailureIdempotently() throws Exception {
         String id = queueVideo();
         String workerPath = "/internal/media/jobs/" + id;
         send(401, workerPath + "/processing-failed", OWNER,
-                Map.of("leaseId", UUID.randomUUID().toString(), "retryable", true));
-        String firstLease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asText();
-        send(400, workerPath + "/processing-failed", WORKER, Map.of("leaseId", firstLease));
+                Map.of("leaseId", UUID.randomUUID().toString(), "retryable", false));
+        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
+        send(400, workerPath + "/processing-failed", WORKER, Map.of("leaseId", lease));
+        send(400, workerPath + "/processing-failed", WORKER,
+                Map.of("leaseId", lease, "retryable", true));
+        assertThat(jdbc.queryForObject("SELECT status FROM media_jobs WHERE id = ?", String.class, id))
+                .isEqualTo("PROCESSING");
         send(409, workerPath + "/processing-failed", WORKER,
-                Map.of("leaseId", UUID.randomUUID().toString(), "retryable", true));
+                Map.of("leaseId", UUID.randomUUID().toString(), "retryable", false));
 
-        long beforeFailure = Instant.now().getEpochSecond();
-        assertThat(body(send(200, workerPath + "/processing-failed", WORKER,
-                Map.of("leaseId", firstLease, "retryable", true))).path("status").asText()).isEqualTo("QUEUED");
-        assertThat(body(send(200, workerPath + "/processing-failed", WORKER,
-                Map.of("leaseId", firstLease, "retryable", true))).path("status").asText()).isEqualTo("QUEUED");
-        assertThat(jdbc.queryForObject("SELECT available_at FROM media_jobs WHERE id = ?", Long.class, id))
-                .isBetween(beforeFailure + 30, beforeFailure + 32);
+        var report = Map.of("leaseId", lease, "retryable", false);
+        assertThat(body(send(200, workerPath + "/processing-failed", WORKER, report))
+                .path("status").asString()).isEqualTo("FAILED");
+        send(200, workerPath + "/processing-failed", WORKER, report);
         assertThat(jdbc.queryForObject("SELECT last_error_code FROM media_jobs WHERE id = ?", String.class, id))
                 .isEqualTo("PROCESSING_FAILED");
         assertThat(jdbc.queryForObject("SELECT lease_id FROM media_jobs WHERE id = ?", String.class, id)).isNull();
-        send(409, workerPath + "/input-failed", WORKER,
-                Map.of("leaseId", firstLease, "retryable", true));
-
-        jdbc.update("UPDATE media_jobs SET available_at = 0 WHERE id = ?", id);
-        String secondLease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asText();
-        send(409, workerPath + "/processing-failed", WORKER,
-                Map.of("leaseId", firstLease, "retryable", true));
-        assertThat(body(send(200, workerPath + "/processing-failed", WORKER,
-                Map.of("leaseId", secondLease, "retryable", false))).path("status").asText()).isEqualTo("FAILED");
-        assertThat(jdbc.queryForObject("SELECT attempt_count FROM media_jobs WHERE id = ?", Integer.class, id))
-                .isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT available_at FROM media_jobs WHERE id = ?", Long.class, id)).isNull();
-        assertThat(body(send(200, "/media/jobs/" + id, OWNER, null)).path("status").asText()).isEqualTo("FAILED");
+        assertThat(jdbc.queryForObject("SELECT attempt_count FROM media_jobs WHERE id = ?", Integer.class, id))
+                .isEqualTo(1);
+        send(409, workerPath + "/claim", WORKER, Map.of());
+        send(409, workerPath + "/input-failed", WORKER,
+                Map.of("leaseId", lease, "retryable", true));
+    }
+
+    @Test
+    void stageFailuresPersistSpecificCodesWithoutRetryAndRejectLateResults() throws Exception {
+        for (String code : List.of(
+                "FRAME_EXTRACTION_FAILED", "FRAME_EXTRACTION_TIMEOUT", "FFMPEG_NOT_FOUND",
+                "COLMAP_FEATURE_EXTRACTION_FAILED", "COLMAP_FEATURE_EXTRACTION_TIMEOUT",
+                "COLMAP_MATCHING_FAILED", "COLMAP_MATCHING_TIMEOUT",
+                "COLMAP_MAPPING_FAILED", "COLMAP_MAPPING_TIMEOUT",
+                "TRAINING_FAILED", "TRAINING_TIMEOUT", "EXPORT_FAILED", "EXPORT_TIMEOUT",
+                "NERFSTUDIO_NOT_FOUND", "PLY_NOT_FOUND", "PLY_SIZE_MISMATCH")) {
+            String id = queueVideo();
+            String workerPath = "/internal/media/jobs/" + id;
+            String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
+            var report = Map.of("leaseId", lease, "retryable", false, "code", code);
+            assertThat(body(send(200, workerPath + "/processing-failed", WORKER, report))
+                    .path("status").asString()).as(code).isEqualTo("FAILED");
+            send(200, workerPath + "/processing-failed", WORKER, report);
+            assertThat(jdbc.queryForObject("SELECT last_error_code FROM media_jobs WHERE id = ?", String.class, id))
+                    .as(code).isEqualTo(code);
+            assertThat(jdbc.queryForObject("SELECT available_at FROM media_jobs WHERE id = ?", Long.class, id)).isNull();
+            assertThat(jdbc.queryForObject("SELECT attempt_count FROM media_jobs WHERE id = ?", Integer.class, id))
+                    .isEqualTo(1);
+            send(409, workerPath + "/heartbeat", WORKER, Map.of("leaseId", lease));
+            send(409, workerPath + "/result-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 80));
+            send(409, workerPath + "/result-complete", WORKER, Map.of("leaseId", lease));
+        }
+    }
+
+    @Test
+    void malformedStageReportsDoNotChangeTheActiveAttempt() throws Exception {
+        String id = queueVideo();
+        String workerPath = "/internal/media/jobs/" + id;
+        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
+        List<Map<String, Object>> reports = List.of(
+                Map.of("leaseId", lease, "retryable", false, "code", "UNKNOWN_CODE"),
+                Map.of("leaseId", lease, "retryable", true, "code", "TRAINING_TIMEOUT"),
+                Map.of("leaseId", lease, "retryable", false, "code", "TRAINING_TIMEOUT", "matching", "exhaustive"),
+                Map.of("leaseId", lease, "retryable", false, "code", "INSUFFICIENT_REGISTERED_IMAGES"),
+                Map.of("leaseId", lease, "retryable", false, "code", "INSUFFICIENT_REGISTERED_IMAGES",
+                        "matching", "invalid", "registeredImages", 2, "totalImages", 495),
+                Map.of("leaseId", lease, "retryable", false, "code", "INSUFFICIENT_REGISTERED_IMAGES",
+                        "matching", "exhaustive", "registeredImages", 496, "totalImages", 495));
+        for (var report : reports) {
+            send(400, workerPath + "/processing-failed", WORKER, report);
+            assertThat(jdbc.queryForObject("SELECT status FROM media_jobs WHERE id = ?", String.class, id))
+                    .isEqualTo("PROCESSING");
+            assertThat(jdbc.queryForObject("SELECT last_error_code FROM media_jobs WHERE id = ?", String.class, id))
+                    .isNull();
+            assertThat(jdbc.queryForObject("SELECT attempt_count FROM media_jobs WHERE id = ?", Integer.class, id))
+                    .isEqualTo(1);
+        }
     }
 
     @Test
@@ -506,10 +552,10 @@ class MediaTransferTests {
 
         String firstLease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
         long beforeFailure = Instant.now().getEpochSecond();
-        send(200, workerPath + "/processing-failed", WORKER, Map.of("leaseId", firstLease, "retryable", true));
+        send(200, workerPath + "/input-failed", WORKER, Map.of("leaseId", firstLease, "retryable", true));
         var waiting = body(send(200, ownerPath, OWNER, null));
         assertThat(waiting.path("status").asString()).isEqualTo("QUEUED");
-        assertThat(waiting.path("errorCode").asString()).isEqualTo("PROCESSING_FAILED");
+        assertThat(waiting.path("errorCode").asString()).isEqualTo("INPUT_DOWNLOAD_FAILED");
         assertThat(waiting.path("attemptCount").asInt()).isEqualTo(1);
         assertThat(Instant.parse(waiting.path("retryAvailableAt").asString()).getEpochSecond())
                 .isBetween(beforeFailure + 30, beforeFailure + 32);
@@ -541,10 +587,10 @@ class MediaTransferTests {
     void expiredProcessingLeaseCannotReportFailure() throws Exception {
         String id = queueVideo();
         String workerPath = "/internal/media/jobs/" + id;
-        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asText();
+        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
         jdbc.update("UPDATE media_jobs SET lease_expires = 0 WHERE id = ?", id);
         send(409, workerPath + "/processing-failed", WORKER,
-                Map.of("leaseId", lease, "retryable", true));
+                Map.of("leaseId", lease, "retryable", false));
         assertThat(jdbc.queryForObject("SELECT status FROM media_jobs WHERE id = ?", String.class, id))
                 .isEqualTo("PROCESSING");
     }
@@ -555,14 +601,14 @@ class MediaTransferTests {
         String workerPath = "/internal/media/jobs/" + id;
         send(401, workerPath + "/heartbeat", OWNER, Map.of());
         send(409, workerPath + "/heartbeat", WORKER, Map.of());
-        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asText();
+        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
         send(409, workerPath + "/heartbeat", WORKER,
                 Map.of("leaseId", UUID.randomUUID().toString()));
 
         long oldExpiry = Instant.now().plusSeconds(5).getEpochSecond();
         jdbc.update("UPDATE media_jobs SET lease_expires = ? WHERE id = ?", oldExpiry, id);
         var renewed = body(send(200, workerPath + "/heartbeat", WORKER, Map.of("leaseId", lease)));
-        long renewedExpiry = Instant.parse(renewed.path("leaseExpiresAt").asText()).getEpochSecond();
+        long renewedExpiry = Instant.parse(renewed.path("leaseExpiresAt").asString()).getEpochSecond();
         assertThat(renewedExpiry).isGreaterThan(oldExpiry);
         assertThat(jdbc.queryForObject("SELECT lease_expires FROM media_jobs WHERE id = ?", Long.class, id))
                 .isEqualTo(renewedExpiry);
@@ -573,7 +619,7 @@ class MediaTransferTests {
         long laterExpiry = Instant.now().plusSeconds(7 * 3600).getEpochSecond();
         jdbc.update("UPDATE media_jobs SET lease_expires = ? WHERE id = ?", laterExpiry, id);
         var repeated = body(send(200, workerPath + "/heartbeat", WORKER, Map.of("leaseId", lease)));
-        assertThat(Instant.parse(repeated.path("leaseExpiresAt").asText()).getEpochSecond()).isEqualTo(laterExpiry);
+        assertThat(Instant.parse(repeated.path("leaseExpiresAt").asString()).getEpochSecond()).isEqualTo(laterExpiry);
 
         jdbc.update("UPDATE media_jobs SET lease_expires = 0 WHERE id = ?", id);
         send(409, workerPath + "/heartbeat", WORKER, Map.of("leaseId", lease));
@@ -583,7 +629,7 @@ class MediaTransferTests {
 
     private String queueVideo() throws Exception {
         var started = body(send(200, "/media/jobs", OWNER, Map.of("sizeBytes", 30, "contentType", "video/mp4")));
-        String id = started.path("jobId").asText();
+        String id = started.path("jobId").asString();
         storage.put(url(started.path("transfer")), 30);
         send(200, "/media/jobs/" + id + "/input-complete", OWNER, Map.of());
         return id;

@@ -253,7 +253,7 @@ class RunProcessTests(unittest.TestCase):
             supervisor.assert_called_once_with(str(job_id), str(lease_id), work_dir,
                                                command, unittest.mock.ANY)
 
-    def test_run_process_reports_nonzero_exit_as_retryable(self):
+    def test_run_process_reports_nonzero_exit_without_retry(self):
         job_id = uuid4()
         lease_id = uuid4()
         class FailureBackend:
@@ -262,7 +262,7 @@ class RunProcessTests(unittest.TestCase):
 
             def command(self, actual_job_id, action, payload):
                 self.calls.append((actual_job_id, action, payload))
-                return {"status": "QUEUED"}
+                return {"status": "FAILED"}
 
         backend = FailureBackend()
         with TemporaryDirectory() as temporary:
@@ -273,9 +273,9 @@ class RunProcessTests(unittest.TestCase):
             with patch("bangpick_worker.__main__.supervise", return_value=2):
                 with self.assertRaisesRegex(TransferError, "exited with code 2"):
                     run(Namespace(action="run-process", job_id=job_id, work_dir=work_dir,
-                                  processor=["python"], retryable=True), backend)
+                                  processor=["python"], retryable=False), backend)
         self.assertEqual(backend.calls, [(str(job_id), "processing-failed",
-                                          {"leaseId": str(lease_id), "retryable": True})])
+                                          {"leaseId": str(lease_id), "retryable": False})])
 
     def test_start_failure_reports_permanent_failure(self):
         job_id = uuid4()
