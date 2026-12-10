@@ -1,0 +1,205 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2050" height="2300" viewBox="0 0 2050 2300"><rect width="100%" height="100%" fill="white"/>
+<rect x="25" y="30" width="270" height="90" fill="#eeeeee" stroke="#202020" stroke-width="2"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="28" font-weight="700" text-anchor="middle" fill="#111111">
+<tspan x="160" y="84.52">재구성 프로세스</tspan>
+</text>
+<polyline points="160,120 160,2265" fill="none" stroke="#202020" stroke-width="2" stroke-dasharray="9 7"/>
+<rect x="325" y="30" width="270" height="90" fill="#eeeeee" stroke="#202020" stroke-width="2"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="28" font-weight="700" text-anchor="middle" fill="#111111">
+<tspan x="460" y="68.02">영상 전처리</tspan>
+<tspan x="460" y="101.02">OpenCV · FFmpeg</tspan>
+</text>
+<polyline points="460,120 460,2265" fill="none" stroke="#202020" stroke-width="2" stroke-dasharray="9 7"/>
+<rect x="625" y="30" width="270" height="90" fill="#eeeeee" stroke="#202020" stroke-width="2"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="28" font-weight="700" text-anchor="middle" fill="#111111">
+<tspan x="760" y="84.52">COLMAP</tspan>
+</text>
+<polyline points="760,120 760,2265" fill="none" stroke="#202020" stroke-width="2" stroke-dasharray="9 7"/>
+<rect x="925" y="30" width="270" height="90" fill="#eeeeee" stroke="#202020" stroke-width="2"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="28" font-weight="700" text-anchor="middle" fill="#111111">
+<tspan x="1060" y="84.52">Splatfacto</tspan>
+</text>
+<polyline points="1060,120 1060,2265" fill="none" stroke="#202020" stroke-width="2" stroke-dasharray="9 7"/>
+<rect x="1235" y="30" width="270" height="90" fill="#eeeeee" stroke="#202020" stroke-width="2"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="28" font-weight="700" text-anchor="middle" fill="#111111">
+<tspan x="1370" y="84.52">PLY Exporter</tspan>
+</text>
+<polyline points="1370,120 1370,2265" fill="none" stroke="#202020" stroke-width="2" stroke-dasharray="9 7"/>
+<rect x="1525" y="30" width="270" height="90" fill="#eeeeee" stroke="#202020" stroke-width="2"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="28" font-weight="700" text-anchor="middle" fill="#111111">
+<tspan x="1660" y="84.52">SplatTransform</tspan>
+</text>
+<polyline points="1660,120 1660,2265" fill="none" stroke="#202020" stroke-width="2" stroke-dasharray="9 7"/>
+<rect x="148" y="175" width="24" height="2065" fill="white" stroke="#202020" stroke-width="2"/>
+<rect x="448" y="200" width="24" height="270" fill="white" stroke="#202020" stroke-width="2"/>
+<polyline points="172,210 448,210" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="448,210 434,203 434,217" fill="#202020"/>
+<rect x="214.5" y="168.75" width="191.0" height="32.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="middle" fill="#111111">
+<tspan x="310.0" y="194.18">원본 영상 전달</tspan>
+</text>
+<polyline points="472,260 525,260 525,302 472,302" fill="none" stroke="#202020" stroke-width="2"/>
+<polyline points="525,302 472,302" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="472,302 486,295 486,309" fill="#202020"/>
+<rect x="537" y="246.0" width="218.0" height="68.0" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="start" fill="#111111">
+<tspan x="542" y="273.18">광학 흐름 분석·</tspan>
+<tspan x="542" y="305.18">동적 프레임 선택</tspan>
+</text>
+<polyline points="472,365 525,365 525,407 472,407" fill="none" stroke="#202020" stroke-width="2"/>
+<polyline points="525,407 472,407" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="472,407 486,400 486,414" fill="#202020"/>
+<rect x="537" y="351.0" width="154.5" height="68.0" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="start" fill="#111111">
+<tspan x="542" y="378.18">선택 프레임</tspan>
+<tspan x="542" y="410.18">JPG 추출</tspan>
+</text>
+<polyline points="448,470 172,470" fill="none" stroke="#202020" stroke-width="2" stroke-dasharray="9 7"/>
+<polygon points="172,470 186,463 186,477" fill="#202020"/>
+<rect x="206.0" y="428.0" width="208.0" height="34.0" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="middle" fill="#111111">
+<tspan x="310.0" y="454.18">JPG 이미지 집합</tspan>
+</text>
+<rect x="748" y="570" width="24" height="250" fill="white" stroke="#202020" stroke-width="2"/>
+<polyline points="172,570 748,570" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="748,570 734,563 734,577" fill="#202020"/>
+<rect x="351.0" y="528.25" width="218.0" height="33.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="middle" fill="#111111">
+<tspan x="460.0" y="554.18">추출 이미지 전달</tspan>
+</text>
+<polyline points="772,625 825,625 825,667 772,667" fill="none" stroke="#202020" stroke-width="2"/>
+<polyline points="825,667 772,667" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="772,667 786,660 786,674" fill="#202020"/>
+<rect x="837" y="628.0" width="278.0" height="34.0" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="start" fill="#111111">
+<tspan x="842" y="654.18">특징점 추출·전수 매칭</tspan>
+</text>
+<polyline points="772,720 825,720 825,762 772,762" fill="none" stroke="#202020" stroke-width="2"/>
+<polyline points="825,762 772,762" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="772,762 786,755 786,769" fill="#202020"/>
+<rect x="837" y="706.0" width="191.0" height="68.0" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="start" fill="#111111">
+<tspan x="842" y="733.18">카메라 추정·</tspan>
+<tspan x="842" y="765.18">희소 모델 생성</tspan>
+</text>
+<polyline points="748,820 172,820" fill="none" stroke="#202020" stroke-width="2" stroke-dasharray="9 7"/>
+<polygon points="172,820 186,813 186,827" fill="#202020"/>
+<rect x="339.25" y="776.25" width="241.5" height="37.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="middle" fill="#111111">
+<tspan x="460.0" y="804.18">Sparse Model 후보</tspan>
+</text>
+<polyline points="172,875 225,875 225,917 172,917" fill="none" stroke="#202020" stroke-width="2"/>
+<polyline points="225,917 172,917" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="172,917 186,910 186,924" fill="#202020"/>
+<rect x="237" y="878.25" width="441.5" height="33.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="start" fill="#111111">
+<tspan x="242" y="904.18">최대 등록 모델 선택·등록 기준 검사</tspan>
+</text>
+<polyline points="35,980 2000,980 2000,2260 35,2260 35,980" fill="none" stroke="#202020" stroke-width="2"/>
+<rect x="35" y="980" width="90" height="45" fill="#eeeeee" stroke="#202020" stroke-width="2"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="26" font-weight="700" text-anchor="middle" fill="#111111">
+<tspan x="80" y="1010.84">alt</tspan>
+</text>
+<rect x="200" y="992.0" width="210.0" height="36.0" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="700" text-anchor="start" fill="#111111">
+<tspan x="205" y="1019.18">[등록 기준 미달]</tspan>
+</text>
+<polyline points="172,1050 225,1050 225,1092 172,1092" fill="none" stroke="#202020" stroke-width="2"/>
+<polyline points="225,1092 172,1092" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="172,1092 186,1085 186,1099" fill="#202020"/>
+<rect x="237" y="1053.25" width="314.5" height="33.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="start" fill="#111111">
+<tspan x="242" y="1079.18">학습 중단·실패 사유 기록</tspan>
+</text>
+<polyline points="35,1150 2000,1150" fill="none" stroke="#202020" stroke-width="2" stroke-dasharray="9 7"/>
+<rect x="200" y="1162.0" width="210.0" height="36.0" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="700" text-anchor="start" fill="#111111">
+<tspan x="205" y="1189.18">[등록 기준 충족]</tspan>
+</text>
+<rect x="1048" y="1250" width="24" height="145" fill="white" stroke="#202020" stroke-width="2"/>
+<polyline points="172,1250 1048,1250" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="1048,1250 1034,1243 1034,1257" fill="#202020"/>
+<rect x="411.5" y="1208.25" width="397.0" height="33.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="middle" fill="#111111">
+<tspan x="610.0" y="1234.18">이미지·선택 COLMAP 모델 전달</tspan>
+</text>
+<polyline points="1072,1300 1125,1300 1125,1342 1072,1342" fill="none" stroke="#202020" stroke-width="2"/>
+<polyline points="1125,1342 1072,1342" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="1072,1342 1086,1335 1086,1349" fill="#202020"/>
+<rect x="1137" y="1303.25" width="141.5" height="33.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="start" fill="#111111">
+<tspan x="1142" y="1329.18">3DGS 학습</tspan>
+</text>
+<polyline points="1048,1395 172,1395" fill="none" stroke="#202020" stroke-width="2" stroke-dasharray="9 7"/>
+<polygon points="172,1395 186,1388 186,1402" fill="#202020"/>
+<rect x="475.75" y="1353.25" width="268.5" height="33.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="middle" fill="#111111">
+<tspan x="610.0" y="1379.18">학습 설정·체크포인트</tspan>
+</text>
+<rect x="1358" y="1480" width="24" height="90" fill="white" stroke="#202020" stroke-width="2"/>
+<polyline points="172,1480 1358,1480" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="1358,1480 1344,1473 1344,1487" fill="#202020"/>
+<rect x="642.5" y="1438.25" width="245.0" height="33.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="middle" fill="#111111">
+<tspan x="765.0" y="1464.18">학습 결과 내보내기</tspan>
+</text>
+<polyline points="1358,1570 172,1570" fill="none" stroke="#202020" stroke-width="2" stroke-dasharray="9 7"/>
+<polygon points="172,1570 186,1563 186,1577" fill="#202020"/>
+<rect x="706.25" y="1527.25" width="117.5" height="35.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="middle" fill="#111111">
+<tspan x="765.0" y="1554.18">room.ply</tspan>
+</text>
+<polyline points="172,1610 225,1610 225,1652 172,1652" fill="none" stroke="#202020" stroke-width="2"/>
+<polyline points="225,1652 172,1652" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="172,1652 186,1645 186,1659" fill="#202020"/>
+<rect x="237" y="1613.25" width="300.5" height="33.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="start" fill="#111111">
+<tspan x="242" y="1639.18">PLY 구조·속성·크기 검사</tspan>
+</text>
+<polyline points="172,1700 225,1700 225,1742 172,1742" fill="none" stroke="#202020" stroke-width="2"/>
+<polyline points="225,1742 172,1742" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="172,1742 186,1735 186,1749" fill="#202020"/>
+<rect x="237" y="1703.25" width="522.5" height="33.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="start" fill="#111111">
+<tspan x="242" y="1729.18">학습 좌표계의 시작 카메라·위쪽 방향 계산</tspan>
+</text>
+<polyline points="172,1790 225,1790 225,1832 172,1832" fill="none" stroke="#202020" stroke-width="2"/>
+<polyline points="225,1832 172,1832" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="172,1832 186,1825 186,1839" fill="#202020"/>
+<rect x="237" y="1791.0" width="449.5" height="38.0" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="start" fill="#111111">
+<tspan x="242" y="1819.18">바닥 평면 추정·room.meta.json 저장</tspan>
+</text>
+<rect x="850" y="1790" width="405" height="65" fill="#fafafa" stroke="#202020" stroke-width="2"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="25" font-weight="400" text-anchor="middle" fill="#111111">
+<tspan x="1052" y="1830.5">바닥 추정 불가 시 floor: null</tspan>
+</text>
+<rect x="1648" y="1950" width="24" height="160" fill="white" stroke="#202020" stroke-width="2"/>
+<polyline points="172,1950 1648,1950" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="1648,1950 1634,1943 1634,1957" fill="#202020"/>
+<rect x="729.25" y="1908.25" width="361.5" height="33.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="middle" fill="#111111">
+<tspan x="910.0" y="1934.18">검증된 PLY로 충돌 메시 생성</tspan>
+</text>
+<polyline points="1672,1995 1725,1995 1725,2037 1672,2037" fill="none" stroke="#202020" stroke-width="2"/>
+<polyline points="1725,2037 1672,2037" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="1672,2037 1686,2030 1686,2044" fill="#202020"/>
+<rect x="1737" y="1984.0" width="195.0" height="62.0" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="24" font-weight="400" text-anchor="start" fill="#111111">
+<tspan x="1742" y="2008.66">복셀화·</tspan>
+<tspan x="1742" y="2037.66">삼각형 메시 생성</tspan>
+</text>
+<polyline points="1648,2110 172,2110" fill="none" stroke="#202020" stroke-width="2" stroke-dasharray="9 7"/>
+<polygon points="172,2110 186,2103 186,2117" fill="#202020"/>
+<rect x="797.75" y="2067.25" width="224.5" height="35.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="middle" fill="#111111">
+<tspan x="910.0" y="2094.18">room.collision.glb</tspan>
+</text>
+<polyline points="172,2160 225,2160 225,2202 172,2202" fill="none" stroke="#202020" stroke-width="2"/>
+<polyline points="225,2202 172,2202" fill="none" stroke="#202020" stroke-width="2"/>
+<polygon points="172,2202 186,2195 186,2209" fill="#202020"/>
+<rect x="237" y="2163.25" width="248.5" height="33.5" fill="white"/>
+<text font-family="Malgun Gothic, sans-serif" font-size="27" font-weight="400" text-anchor="start" fill="#111111">
+<tspan x="242" y="2189.18">GLB 기본 구조 검사</tspan>
+</text>
+</svg>
