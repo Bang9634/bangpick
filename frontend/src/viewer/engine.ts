@@ -6,12 +6,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { objectTransfer, type Transfer } from '@/media/api'
 import { coreBounds } from './bounds'
 import { CollisionWorld } from './collision'
-import { parseSceneMeta, type SceneMeta } from './sceneMeta'
+import { MAX_METADATA_BYTES, parseSceneMeta, type SceneMeta } from './sceneMeta'
 
 const MAX_PLY_BYTES = 256 * 1024 * 1024
 const MAX_COLLISION_BYTES = 64 * 1024 * 1024
-/** 메타데이터는 촬영 카메라 목록 때문에 영상 길이에 비례해 커진다(샘플 1,033장에 약 1.3 MiB). */
-const MAX_META_BYTES = 16 * 1024 * 1024
 const MOVE_KEYS: Record<string, [number, number]> = {
   KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1],
   KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0],
@@ -26,11 +24,14 @@ const MIN_FOV = 30
 const MAX_FOV = 90
 /**
  * 메타데이터가 없을 때 쓰는 재구성 결과의 위쪽(PLY 좌표). Nerfstudio는 촬영 카메라들의 평균 위쪽 방향을 +z로
- * 정렬해 PLY를 내보낸다(orientation_method 기본값 up). 메타데이터의 up이 있으면 그 값을 쓴다.
+ * 정렬해 PLY를 내보낸다(orientation_method 기본값 up). 메타데이터가 있으면 floor.normal, 없으면 up을 쓴다.
  * 뷰어는 이 방향을 +y로 돌려 놓으며, 충돌 GLB도 같은 좌표계라 같은 회전을 준다.
  */
 const DEFAULT_MODEL_UP = new Vector3(0, 0, 1)
 const VIEWER_UP = new Vector3(0, 1, 0)
+/** 막힌 시작 위치를 옮길 자리를 찾는 범위. 반지름 절반 간격으로 최대 반지름 8배까지, 16방향을 본다. */
+const START_SEARCH_RINGS = 16
+const START_SEARCH_DIRECTIONS = 16
 
 export type CollisionState = 'none' | 'loaded' | 'failed'
 
@@ -47,7 +48,7 @@ function isOtherControl(target: EventTarget | null, host: HTMLElement) {
  * - 휠(두 손가락 벌리기)은 시야각만 바꾼다. 카메라 위치는 바뀌지 않는다.
  * - WASD·방향키(모바일은 가상 조이패드)는 보는 방향을 바닥 평면에 내린 수평 이동, Q·E는 아래·위 이동이다.
  * 카메라 위치는 이동 입력으로만 바뀌고, 충돌 데이터가 있으면 벽 앞에서 멈춘다.
- * 모델의 위쪽(메타데이터 up, 없으면 +z)을 y 위로 돌려 놓는다. 메타데이터의 시작 카메라가 있으면 그 위치에서 그 수평 방향을
+ * 모델의 위쪽(메타데이터의 바닥 법선 또는 up, 메타데이터가 없으면 +z)을 y 위로 돌려 놓는다. 메타데이터의 시작 카메라가 있으면 그 위치에서 그 수평 방향을
  * 보며 시작하고, 없으면 PLY 원점에서 -z 방향을 본다.
  */
 export class ViewerEngine {
@@ -67,8 +68,6 @@ export class ViewerEngine {
   private readonly start = { position: new Vector3(), yaw: 0, pitch: 0 }
   /** PLY 좌표를 장면 좌표로 바꾸는 회전. PLY와 충돌 GLB에 똑같이 준다. */
   private readonly modelRotation = new Quaternion().setFromUnitVectors(DEFAULT_MODEL_UP, VIEWER_UP)
-  /** 시작 위치가 충돌 메시에 막혔을 때 대신 쓸 촬영 카메라 위치(장면 좌표). */
-  private fallbackStarts: Vector3[] = []
   /** 시선 각도(라디안). yaw 0은 -z 방향, 양수는 왼쪽으로 돈다. pitch 양수는 위를 본다. */
   private yaw = 0
   private pitch = 0
@@ -104,9 +103,11 @@ export class ViewerEngine {
     if (keyTarget !== window) keyTarget.addEventListener('focusout', this.onBlur)
   }
 
-  async load(ply: Transfer, collision: Transfer | null, meta: Transfer | null, signal: AbortSignal): Promise<CollisionState> {
+  async load(
+    ply: Transfer, collision: Transfer | null, metadata: Transfer | null, signal: AbortSignal,
+  ): Promise<CollisionState> {
     // 메타데이터는 PLY와 함께 받기 시작하고, 회전·시작 시점을 정할 때 기다린다.
-    const metaRequest = meta ? loadMeta(meta, signal) : Promise.resolve(null)
+    const metaRequest = metadata ? loadMeta(metadata, signal) : Promise.resolve(null)
     const stream = await plyStream(ply, signal)
     if (this.disposed) { void stream.cancel(); return 'none' }
     this.host.appendChild(this.renderer.domElement)
@@ -149,7 +150,6 @@ export class ViewerEngine {
       const origin = mesh.localToWorld(new Vector3())
       this.start.position.copy(bounds.containsPoint(origin) ? origin : bounds.getCenter(new Vector3()))
     }
-    this.fallbackStarts = sceneMeta?.cameras.map(point => mesh.localToWorld(point.clone())) ?? []
     this.camera.near = Math.max(0.001, size / 2000)
     this.camera.far = Math.max(100, size * 25)
     this.ready = true
@@ -237,15 +237,23 @@ export class ViewerEngine {
 
   /**
    * 시작 위치가 충돌 메시와 반지름보다 가까우면(벽 속이나 벽에 붙은 자리) 첫 이동에 엉뚱한 쪽으로 밀려날 수 있다.
-   * 그때는 시작 위치에서 가장 가까운, 반지름만큼 비어 있는 촬영 카메라 위치로 옮긴다. 후보가 없으면 그대로 둔다.
+   * 그때는 같은 높이에서 가까운 거리부터 둘러보며 반지름만큼 비어 있는 첫 자리로 옮긴다. 가까운 자리부터 고르므로 보통
+   * 같은 방 안이지만, 벽 너머가 먼저 비어 있으면 그쪽일 수 있다. 찾지 못하면 그대로 둔다.
    */
   private keepStartClear() {
     const world = this.world
     if (!world || world.clearance(this.start.position, this.radius) >= this.radius) return
     const from = this.start.position
-    const clear = this.fallbackStarts
-      .filter(point => world.clearance(point, this.radius) >= this.radius)
-      .sort((a, b) => a.distanceToSquared(from) - b.distanceToSquared(from))[0]
+    let clear: Vector3 | null = null
+    const point = new Vector3()
+    for (let ring = 1; ring <= START_SEARCH_RINGS && !clear; ring++) {
+      const distance = ring * this.radius * 0.5
+      for (let i = 0; i < START_SEARCH_DIRECTIONS; i++) {
+        const angle = (i / START_SEARCH_DIRECTIONS) * Math.PI * 2
+        point.set(from.x + Math.cos(angle) * distance, from.y, from.z + Math.sin(angle) * distance)
+        if (world.clearance(point, this.radius) >= this.radius) { clear = point.clone(); break }
+      }
+    }
     if (!clear) return
     // 충돌 데이터를 받는 동안 사용자가 아직 움직이지 않았으면 카메라도 함께 옮긴다.
     if (this.camera.position.equals(from)) this.camera.position.copy(clear)
@@ -381,7 +389,7 @@ function checkSize(transfer: Transfer, max: number) {
 /** 메타데이터를 받아 읽는다. 받지 못하거나 형식이 다르면 null이며, 뷰어는 기본 방향·시작 위치로 계속한다. */
 async function loadMeta(transfer: Transfer, signal: AbortSignal): Promise<SceneMeta | null> {
   try {
-    const buffer = await readCapped(transfer, MAX_META_BYTES, signal)
+    const buffer = await readCapped(transfer, MAX_METADATA_BYTES, signal)
     return parseSceneMeta(JSON.parse(new TextDecoder().decode(buffer)))
   } catch {
     return null

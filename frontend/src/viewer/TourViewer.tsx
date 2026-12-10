@@ -11,8 +11,8 @@ type Props = {
   ply: Transfer
   /** 충돌 데이터 GLB. 없으면 벽을 통과해 자유롭게 움직인다. */
   collision?: Transfer | null
-  /** 재구성 메타데이터 JSON(room.meta.json). 있으면 위쪽 방향과 시작 시점을 여기서 읽는다. */
-  meta?: Transfer | null
+  /** 장면 메타데이터 JSON(room.meta.json). 있으면 바닥 기준 위쪽 방향과 시작 시점을 여기서 읽는다. */
+  metadata?: Transfer | null
   /** 부모 높이를 모두 채운다(전체 화면 투어). 아니면 미리보기 높이를 쓴다. */
   fill?: boolean
   ariaLabel?: string
@@ -34,7 +34,7 @@ function useTouchDevice() {
  * 둘러보기, 휠 확대(시야각)이고, 모바일은 가상 조이패드 이동, 한 손가락 끌기 둘러보기, 두 손가락 확대다.
  * 시점 초기화로 처음 위치·시선·시야각으로 돌아간다.
  */
-export default function TourViewer({ ply, collision = null, meta = null, fill = false, ariaLabel = '3D 장면' }: Props) {
+export default function TourViewer({ ply, collision = null, metadata = null, fill = false, ariaLabel = '3D 장면' }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLDivElement>(null)
   const engineRef = useRef<ViewerEngine | null>(null)
@@ -61,7 +61,7 @@ export default function TourViewer({ ply, collision = null, meta = null, fill = 
           throw new Error('WebGL2를 사용할 수 없습니다. 브라우저의 하드웨어 가속을 확인하세요.')
         }
         engineRef.current = engine
-        return engine.load(ply, collision, meta, abort.signal)
+        return engine.load(ply, collision, metadata, abort.signal)
       })
       .then(state => { if (!abort.signal.aborted) { setCollisionState(state); setStatus('') } })
       .catch(error => {
@@ -76,7 +76,7 @@ export default function TourViewer({ ply, collision = null, meta = null, fill = 
       engineRef.current = null
       engine?.dispose()
     }
-  }, [ply, collision, meta, fill])
+  }, [ply, collision, metadata, fill])
 
   const ready = status === ''
   const guide = touch

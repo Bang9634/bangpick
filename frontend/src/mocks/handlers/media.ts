@@ -109,7 +109,7 @@ export const mediaHandlers = [
     return HttpResponse.json(detail)
   }),
 
-  // 미리보기는 기존 transfer 형식에 충돌 GLB(collision)를 더해 돌려준다.
+  // 미리보기는 기존 transfer 형식에 충돌 GLB(collision)와 메타데이터(metadata)를 더해 돌려준다. mock 결과는 메타데이터가 없다.
   http.post('/api/media/jobs/:jobId/preview', async ({ request, params }) => {
     const auth = authorize(request, String(params.jobId))
     if (auth instanceof Response) return auth
@@ -120,6 +120,7 @@ export const mediaHandlers = [
     return HttpResponse.json({
       ...transfer(`outputs/${job.jobId}/mock/room.ply`, 'GET', samplePly.byteLength),
       collision: transfer(`outputs/${job.jobId}/mock/room.collision.glb`, 'GET', glb.byteLength),
+      metadata: null,
     })
   }),
 

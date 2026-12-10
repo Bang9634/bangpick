@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import type { SceneFiles, Transfer } from '@/media/api'
-import { parseSceneMeta } from '@/viewer/sceneMeta'
+import { MAX_METADATA_BYTES, parseSceneMeta } from '@/viewer/sceneMeta'
 import { DEV_HOME } from './navigation'
 
 const TourViewer = lazy(() => import('@/viewer/TourViewer'))
@@ -38,7 +38,7 @@ export function DevViewer() {
   const [ply, setPly] = useState<File | null>(null)
   const [collision, setCollision] = useState<File | null>(null)
   const [meta, setMeta] = useState<File | null>(null)
-  const [scene, setScene] = useState<(SceneFiles & { meta: Transfer | null }) | null>(null)
+  const [scene, setScene] = useState<SceneFiles | null>(null)
   const [metaNote, setMetaNote] = useState('')
 
   async function open() {
@@ -47,7 +47,7 @@ export function DevViewer() {
     setScene({
       ply: localTransfer(ply!, 'room.ply'),
       collision: collision ? localTransfer(collision, 'room.collision.glb') : null,
-      meta: meta ? localTransfer(meta, 'room.meta.json') : null,
+      metadata: meta ? localTransfer(meta, 'room.meta.json') : null,
     })
   }
 
@@ -83,7 +83,8 @@ export function DevViewer() {
       {scene && (
         <div className="dev-media-preview">
           <Suspense fallback={<p role="status">뷰어를 불러오는 중…</p>}>
-            <TourViewer key={scene.ply.url} ply={scene.ply} collision={scene.collision} meta={scene.meta} ariaLabel="로컬 파일 미리보기" />
+            <TourViewer key={scene.ply.url} ply={scene.ply} collision={scene.collision} metadata={scene.metadata}
+              ariaLabel="로컬 파일 미리보기" />
           </Suspense>
         </div>
       )}
@@ -93,12 +94,16 @@ export function DevViewer() {
 
 /** 뷰어가 메타데이터에서 무엇을 읽는지 화면에 적는다. 뷰어는 같은 파서를 쓰고, 읽지 못하면 기본값으로 연다. */
 async function describeMeta(file: File): Promise<string> {
+  if (file.size > MAX_METADATA_BYTES) {
+    return `메타데이터가 계약 상한(${MAX_METADATA_BYTES.toLocaleString()} byte)보다 커서 기본 방향과 시작 위치로 엽니다.`
+  }
   try {
     const meta = parseSceneMeta(JSON.parse(await file.text()))
     if (!meta) return '메타데이터 형식이 달라(schemaVersion 1·up 필요) 기본 방향과 시작 위치로 엽니다.'
-    const fixed = (v: { x: number, y: number, z: number }) => [v.x, v.y, v.z].map(n => n.toFixed(2)).join(', ')
-    return `메타데이터 적용: 위쪽 (${fixed(meta.up)}) · 시작 ${meta.start ? `(${fixed(meta.start.position)})` : '없음(PLY 원점)'}`
-      + ` · 촬영 카메라 ${meta.cameras.length}개`
+    const fixed = (v: { x: number, y: number, z: number }) => [v.x, v.y, v.z].map(n => n.toFixed(3)).join(', ')
+    const tilt = (Math.acos(Math.min(1, Math.abs(meta.up.z))) * 180 / Math.PI).toFixed(1)
+    return `메타데이터 적용: 위쪽 (${fixed(meta.up)}) ${meta.floorAligned ? `바닥 법선, +z에서 ${tilt}°` : 'up 값(바닥 추정 없음)'}`
+      + ` · 시작 ${meta.start ? `(${fixed(meta.start.position)})` : '없음(PLY 원점)'}`
   } catch {
     return 'JSON을 읽지 못해 기본 방향과 시작 위치로 엽니다.'
   }

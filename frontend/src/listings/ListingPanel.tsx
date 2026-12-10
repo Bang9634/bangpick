@@ -37,7 +37,9 @@ export function ListingDetail({ listingId, onBack, backLabel = '돌아가기', s
       abortRef.current = new AbortController()
       return openPublicTour(listingId, abortRef.current.signal)
     },
-    onSuccess: result => setFiles({ ply: result.transfer, collision: result.collision ?? null }),
+    onSuccess: result => setFiles({
+      ply: result.transfer, collision: result.collision ?? null, metadata: result.metadata ?? null,
+    }),
     onError: failure => {
       // 공개가 끝난 매물이면 지도와 이 매물의 정보를 다시 불러온다.
       if (failure instanceof ApiError && failure.status === 404) {
