@@ -79,7 +79,26 @@ class MediaJobs {
             "PLY_NOT_FOUND",
             "INVALID_PLY_HEADER",
             "INVALID_GAUSSIAN_DATA",
-            "PLY_SIZE_MISMATCH"
+            "PLY_SIZE_MISMATCH",
+
+            // 충돌 메시 설정·실행 환경
+            "INVALID_COLLISION_SETTINGS",
+            "SPLAT_TRANSFORM_NOT_FOUND",
+            "NODE_NOT_FOUND",
+
+            // 충돌 메시 입력·출력 경로
+            "COLLISION_PLY_NOT_FOUND",
+            "INVALID_COLLISION_PLY",
+            "COLLISION_OUTPUT_EXISTS",
+
+            // 충돌 메시 생성
+            "COLLISION_MESH_FAILED",
+            "COLLISION_MESH_TIMEOUT",
+            "COLLISION_MESH_COMMAND_FAILED",
+
+            // 충돌 GLB 검증
+            "COLLISION_GLB_NOT_FOUND",
+            "INVALID_COLLISION_GLB"
     );
 
     record Upload(UUID jobId, MediaTransfer transfer) {}
