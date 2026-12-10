@@ -84,6 +84,12 @@ export class CollisionWorld {
     }
   }
 
+  /** point에서 가장 가까운 면까지의 거리. max보다 멀면 max다. */
+  clearance(point: Vector3, max: number): number {
+    const hit = this.bvh.closestPointToPoint(point, this.hit, 0, max)
+    return hit ? Math.min(hit.distance, max) : max
+  }
+
   dispose() {
     this.geometry.dispose()
   }

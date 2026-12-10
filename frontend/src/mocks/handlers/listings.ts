@@ -179,6 +179,7 @@ export const listingHandlers = [
         sizeBytes: samplePly.byteLength },
       collision: { url: `${storageOrigin}/outputs/${listing.listingId}/mock/room.collision.glb`, method: 'GET',
         expiresAt, sizeBytes: glb.byteLength },
+      metadata: null,
     }, { headers: noStore })
   }),
 ]

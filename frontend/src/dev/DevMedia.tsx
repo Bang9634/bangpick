@@ -106,7 +106,7 @@ function JobPanel({ selection, token, busy, onConfirm }: {
       {preview && job?.status === 'RESULT_READY' && (
         <div className="dev-media-preview">
           <Suspense fallback={<p role="status">뷰어를 불러오는 중…</p>}>
-            <TourViewer ply={preview.ply} collision={preview.collision} ariaLabel="PLY 결과 미리보기" />
+            <TourViewer ply={preview.ply} collision={preview.collision} metadata={preview.metadata} ariaLabel="PLY 결과 미리보기" />
           </Suspense>
         </div>
       )}

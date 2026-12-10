@@ -63,14 +63,17 @@ export function getMediaJob(token: string | null, jobId: string, signal?: AbortS
   return requestMedia(token, `/${encodeURIComponent(jobId)}`, { signal })
 }
 
-/** 미리보기 응답. 기존 transfer 형식에 충돌 데이터 GLB 읽기 정보(collision, 없으면 null)를 더한다. */
-export type Preview = Transfer & { collision: Transfer | null }
+/**
+ * 미리보기 응답. 기존 transfer 형식에 충돌 데이터 GLB(collision)와 장면 메타데이터 JSON(metadata) 읽기 정보를 더한다.
+ * 없으면 null이다. metadata가 없는 이전 백엔드 응답도 받을 수 있게 선택 필드로 둔다.
+ */
+export type Preview = Transfer & { collision: Transfer | null; metadata?: Transfer | null }
 
-/** 뷰어에 넘기는 결과 파일. PLY와, 있으면 충돌 데이터 GLB. */
-export type SceneFiles = { ply: Transfer; collision: Transfer | null }
+/** 뷰어에 넘기는 결과 파일. PLY와, 있으면 충돌 데이터 GLB와 장면 메타데이터. */
+export type SceneFiles = { ply: Transfer; collision: Transfer | null; metadata: Transfer | null }
 
-export function previewFiles({ collision, ...ply }: Preview): SceneFiles {
-  return { ply, collision: collision ?? null }
+export function previewFiles({ collision, metadata, ...ply }: Preview): SceneFiles {
+  return { ply, collision: collision ?? null, metadata: metadata ?? null }
 }
 
 export function requestResultPreview(token: string | null, jobId: string, signal?: AbortSignal): Promise<Preview> {
