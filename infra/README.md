@@ -1,6 +1,6 @@
 # 인프라 초기 설정
 
-루트 `compose.yaml`은 로컬에서 frontend·backend·MySQL을 실행합니다. 외부 공개·TLS·Oracle 버킷·운영 배포 자동화는 포함하지 않습니다. 로컬 포트는 루프백에만 바인딩합니다.
+루트 `compose.yaml`은 로컬에서 frontend·backend·MySQL을 실행합니다. 루트 Compose만으로는 외부 공개·TLS·Oracle 버킷 설정을 포함하지 않으며, 운영 서버는 [서버용 Compose](#서버용-compose)를 겹치고 [Windows 자동 배포](#windows-자동-배포)로 갱신합니다. 로컬 포트는 루프백에만 바인딩합니다.
 
 필요한 Docker 환경은 [개발 안내](../docs/development.md#필요한-환경과-의존성)를 참고합니다. 이 문서는 Compose 명령·포트·환경변수·볼륨 설정을 담당합니다. 장비 배치와 처리 책임은 [시스템 설계](../docs/architecture.md)에 있습니다.
 

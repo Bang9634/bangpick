@@ -17,7 +17,8 @@ npm run build
 | --- | --- |
 | `src/app/` | 라우터(React Router), Provider, 공통 레이아웃 |
 | `src/lib/api/client.ts` | `/api` 공통 요청(CSRF 헤더, `no-store`, 상태 코드별 `ApiError`) |
-| `src/auth/`, `src/media/` | 기능별 API 함수와 훅. 화면은 이 모듈을 호출만 합니다 |
+| `src/auth/`, `src/media/`, `src/listings/` | 기능별 API 함수와 훅. 화면은 이 모듈을 호출만 합니다. `listings/`에는 카카오맵·3D 투어 오버레이와 등록자·관리자 화면 조각(`owner/`·`admin/`)도 있습니다 |
+| `src/viewer/` | Spark·Three.js 3D 투어 뷰어(PLY, 충돌 GLB, 장면 메타데이터) |
 | `src/pages/` | 라우트에 연결하는 화면. 소개 화면 그림은 `src/pages/home/` |
 | `src/components/ui/` | shadcn/ui 컴포넌트. `npx shadcn add <이름>`으로 추가합니다 |
 | `src/mocks/` | MSW handler(개발 서버 전용) |

@@ -25,7 +25,7 @@ skinparam NoteFontSize 12
 
 title
   <size:25>bangpick | OCI 영상·PLY 전송</size>
-  <size:14><color:#475569>개발 전송 흐름 · 2026-11-16</color></size>
+  <size:14><color:#475569>PLY·충돌 GLB·메타데이터 전송 · 2026-12-11</color></size>
 end title
 
 participant "사용자 브라우저" as Browser #eff6ff
@@ -52,15 +52,18 @@ Worker -> API : 준비된 로컬 PLY의 쓰기 URL 요청
 API -> OCI : 결과 쓰기 URL 발급 요청
 API --> Worker : 결과 쓰기 URL 반환
 Worker -[#047857,bold]> OCI : <color:#047857>**PUT  결과 PLY**</color>
-Worker -> API : PLY 업로드 완료 보고
+Worker -> API : 충돌 GLB·메타데이터 쓰기 URL 요청(있을 때)
+API --> Worker : 같은 결과 접두사의 쓰기 URL 반환
+Worker -[#047857,bold]> OCI : <color:#047857>**PUT  room.collision.glb → room.meta.json**</color>
+Worker -> API : 결과 업로드 완료 보고
 API -> OCI : 쓰기 URL 회수 · 객체 크기 확인
 
 == 03  브라우저 PLY 미리보기 ==
 note over API : MySQL · 작업 소유자와 결과 키 조회
 Browser -> API : 작업 ID로 미리보기 요청
-API -> OCI : 결과 읽기 URL 발급 요청
-API --> Browser : 결과 읽기 URL 반환
-OCI -[#047857,bold]> Browser : <color:#047857>**GET  결과 PLY → 브라우저에서 렌더링**</color>
+API -> OCI : PLY·GLB·메타데이터 읽기 URL 발급 요청
+API --> Browser : 읽기 URL 반환(없는 파일은 null)
+OCI -[#047857,bold]> Browser : <color:#047857>**GET  PLY·GLB·메타데이터 → 브라우저에서 렌더링**</color>
 
 legend left
   <color:#64748b>회색 화살표</color> · API 요청 또는 응답      <color:#047857>초록 화살표</color> · 실제 파일 이동 방향

@@ -1,5 +1,5 @@
 @startuml listing-domain
-' 결정 0009·0011의 테이블 관계(클래스 다이어그램으로 표현한 ER). V11 마이그레이션까지 반영한다.
+' 결정 0009·0011의 테이블 관계(클래스 다이어그램으로 표현한 ER). V12 마이그레이션까지 반영한다.
 ' 파란색은 매물 도메인 테이블, 회색은 기존 테이블이다. 컬럼은 관계와 상태에 필요한 것만 적는다.
 
 skinparam defaultFontSize 13
@@ -23,7 +23,7 @@ hide empty members
 
 title
   <size:23>bangpick | 매물과 투어 버전</size>
-  <size:14><color:#475569>결정 0009·0011 · V11 · 2026-12-10</color></size>
+  <size:14><color:#475569>결정 0009·0011 · V12 · 2026-12-11</color></size>
 end title
 
 class "members" as members {
@@ -62,7 +62,7 @@ class "media_jobs" as jobs {
   owner_id
   <b>listing_id</b> <color:#475569>· 추가, 기존 행은 NULL</color>
   status : … RESULT_READY
-  result_key
+  result_key · collision_key · metadata_key <color:#475569>· 같은 결과 접두사</color>
 }
 
 class "listing_tours" as tours #back:eff6ff;line:60a5fa {
@@ -71,7 +71,8 @@ class "listing_tours" as tours #back:eff6ff;line:60a5fa {
   job_id <color:#475569>· 작업당 하나, 결과 키는 작업에서 읽음</color>
   review_status : PENDING | APPROVED | REJECTED
   reviewed_by · reviewed_at · approved_at
-  <color:#475569>시작 카메라 · 이동 가능 영역: 형식 결정 후</color>
+  <color:#475569>시작 카메라·바닥: 작업의 metadata_key · room.meta.json에서 읽음</color>
+  <color:#475569>이동 가능 영역: 별도 데이터 없음, 충돌 GLB로 대신함</color>
 }
 
 members "1" -- "0..*" listings : 등록
