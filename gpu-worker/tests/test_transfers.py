@@ -19,6 +19,8 @@ class FixtureOpener:
                 raise AssertionError("wrong upload length")
         if request.has_header("Authorization"):
             raise AssertionError("worker credential sent to storage")
+        if request.has_header("User-agent"):
+            raise AssertionError("backend request header added to storage request")
         return BytesIO(self.body)
 
 
@@ -53,11 +55,18 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(empty.request.full_url, "http://127.0.0.1:8080/api/internal/media/jobs/claim-next")
         self.assertEqual(empty.request.get_method(), "POST")
         self.assertEqual(empty.request.get_header("Authorization"), "Bearer " + "t" * 32)
+        self.assertEqual(empty.request.get_header("User-agent"), "bangpick-worker")
 
         job = {"jobId": "job", "leaseId": "lease"}
         available = QueueOpener(BackendResponse(200, json.dumps(job).encode()))
         self.client.opener = available
         self.assertEqual(self.client.claim_next(), job)
+
+    def test_job_command_uses_worker_user_agent(self):
+        backend = QueueOpener(BackendResponse(200, b"{}"))
+        self.client.opener = backend
+        self.client.command("job", "heartbeat", {"leaseId": "lease"})
+        self.assertEqual(backend.request.get_header("User-agent"), "bangpick-worker")
 
     def test_download_requires_exact_size_before_replacing_file(self):
         with TemporaryDirectory() as directory:

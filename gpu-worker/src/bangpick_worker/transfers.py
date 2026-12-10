@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 CHUNK_SIZE = 1024 * 1024
+BACKEND_USER_AGENT = "bangpick-worker"
 
 
 class TransferError(Exception):
@@ -52,7 +53,7 @@ class Transfers:
             f"{self.api}/internal/media/jobs/claim-next",
             method="POST",
             data=b"",
-            headers={"Authorization": f"Bearer {self.token}"},
+            headers={"Authorization": f"Bearer {self.token}", "User-Agent": BACKEND_USER_AGENT},
         )
         with self._open(request, "Backend", 45) as response:
             if response.status == 204:
@@ -72,7 +73,11 @@ class Transfers:
             f"{self.api}/internal/media/jobs/{job_id}/{action}",
             method="POST",
             data=json.dumps(payload).encode(),
-            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/json",
+                "User-Agent": BACKEND_USER_AGENT,
+            },
         )
         with self._open(request, "Backend", 45) as response:
             try:
