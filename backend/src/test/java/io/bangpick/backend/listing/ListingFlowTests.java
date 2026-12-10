@@ -709,6 +709,9 @@ class ListingFlowTests {
         worker(409, workerJob + "/result-complete", Map.of("leaseId", lease));
         glbUrl = worker(200, workerJob + "/collision-upload", Map.of("leaseId", lease, "sizeBytes", 30)).path("url").asString();
         storage.put(glbUrl, 30);
+        String metadataUrl = worker(200, workerJob + "/metadata-upload", Map.of("leaseId", lease, "sizeBytes", 256))
+                .path("url").asString();
+        storage.put(metadataUrl, 256);
         worker(200, workerJob + "/result-complete", Map.of("leaseId", lease));
         assertThat(storage.hasGrant("outputs/" + job, "WRITE")).isFalse();
 
@@ -716,6 +719,9 @@ class ListingFlowTests {
         assertThat(preview.path("method").asString()).isEqualTo("GET");
         assertThat(preview.path("sizeBytes").asLong()).isEqualTo(80);
         assertThat(preview.path("collision").path("sizeBytes").asLong()).isEqualTo(30);
+        assertThat(preview.path("metadata").path("sizeBytes").asLong()).isEqualTo(256);
+        assertThat(storage.permission(preview.path("metadata").path("url").asString()).key()).endsWith("room.meta.json");
+        assertThat(preview.path("metadata").path("expiresAt")).isEqualTo(preview.path("expiresAt"));
         assertThat(storage.permission(preview.path("collision").path("url").asString()).key()).endsWith("room.collision.glb");
 
         String tour = jdbc.queryForObject("SELECT id FROM listing_tours WHERE job_id = ?", String.class, job);
@@ -724,8 +730,11 @@ class ListingFlowTests {
         call(200, post("/api/listings/" + listing + "/publish").with(csrf()), owner, Map.of("tourId", tour));
         JsonNode visitorTour = call(200, post("/api/public/listings/" + listing + "/tour"), null);
         assertThat(visitorTour.path("collision").path("method").asString()).isEqualTo("GET");
+        assertThat(visitorTour.path("metadata").path("method").asString()).isEqualTo("GET");
+        assertThat(visitorTour.path("metadata").path("expiresAt"))
+                .isEqualTo(visitorTour.path("transfer").path("expiresAt"));
 
-        // 공개 투어 발급 중 숨겨지면 PLY와 GLB 권한을 모두 회수한다.
+        // 공개 투어 발급 중 숨겨지면 PLY·GLB·메타데이터 권한을 모두 회수한다.
         long before = storage.countGrants("outputs/" + job, "READ");
         storage.afterGrant(() -> jdbc.update("UPDATE listings SET status = 'HIDDEN', published_tour_id = NULL WHERE id = ?",
                 listing));

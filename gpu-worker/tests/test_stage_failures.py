@@ -135,10 +135,15 @@ class StageFailureTests(unittest.TestCase):
                 args = cli.argparse.Namespace(work_dir=directory, processor=["processor"])
 
                 def child(*args, input_video, output_ply, **kwargs):
-                    environment = {"BANGPICK_INPUT_VIDEO": str(input_video), "BANGPICK_OUTPUT_PLY": str(output_ply)}
+                    environment = {
+                        "BANGPICK_INPUT_VIDEO": str(input_video),
+                        "BANGPICK_OUTPUT_PLY": str(output_ply),
+                        "BANGPICK_SPLAT_TRANSFORM_SCRIPT": "collision-cli.mjs",
+                    }
                     with (
                         patch.object(sys, "argv", ["worker", "build-3d-scene"]),
                         patch.dict(os.environ, environment),
+                        patch.object(cli, "resolve_collision_tools", return_value=(Path("collision-cli.mjs"), "node")),
                         patch.object(cli, "build_3d_scene", side_effect=error),
                         redirect_stderr(StringIO()),
                     ):

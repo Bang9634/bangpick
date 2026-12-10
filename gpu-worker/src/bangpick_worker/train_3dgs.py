@@ -6,7 +6,7 @@ import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory, TemporaryFile
-
+from .scene_metadata import generate_scene_metadata
 from .experiment import observe
 
 
@@ -220,6 +220,7 @@ def train_3dgs(
         )
         with observe(experiment, "gaussian_ply_validation"):
             _validate_gaussian_ply(export_dir / "room.ply")
+        generate_scene_metadata(config, export_dir / "room.meta.json", ply_path=export_dir / "room.ply")
         if not preserve:
             export_dir.rename(output_dir)
 

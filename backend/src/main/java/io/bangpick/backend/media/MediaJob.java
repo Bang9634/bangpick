@@ -7,7 +7,8 @@ record MediaJob(UUID id, String ownerId, Status status, String videoType, long v
                 String inputGrantId, Instant uploadExpiresAt, UUID leaseId, Instant leaseExpiresAt,
                 Instant availableAt, int attemptCount, UUID lastFailureLeaseId, String lastErrorCode,
                 String resultGrantId, String resultKey, long resultBytes, String collisionGrantId,
-                String collisionKey, Long collisionBytes, UUID listingId, Instant createdAt) {
+                String collisionKey, Long collisionBytes, String metadataGrantId,
+                String metadataKey, Long metadataBytes, UUID listingId, Instant createdAt) {
     enum Status { UPLOADING, QUEUED, PROCESSING, RESULT_READY, FAILED }
 
     boolean hasActiveLease(Instant now) {

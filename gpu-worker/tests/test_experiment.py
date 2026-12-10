@@ -107,6 +107,8 @@ class ExperimentTests(unittest.TestCase):
         backend.command.side_effect = lambda _job, action, _payload: {
             "claim": {"leaseId": lease, "extension": ".mp4", "transfer": {"url": "https://private/token"}},
             "result-upload": {"url": "https://private/another-token"},
+            "collision-upload": {"url": "https://private/collision-token"},
+            "metadata-upload": {"url": "https://private/metadata-token"},
             "result-complete": {"status": "RESULT_READY"},
         }[action]
         backend.download.side_effect = lambda _grant, path: path.write_bytes(b"source")
@@ -122,6 +124,10 @@ class ExperimentTests(unittest.TestCase):
             self.assertEqual(input_video.read_bytes(), b"source")
             output_ply.parent.mkdir(parents=True)
             output_ply.write_bytes(b"ply\n")
+            output_ply.with_name("room.meta.json").write_text("{}", encoding="utf-8")
+            collision = output_ply.parent / "collision" / "room.collision.glb"
+            collision.parent.mkdir()
+            collision.write_bytes(b"collision fixture; GLB generation is tested separately")
             with experiment.stage("reconstruction"):
                 experiment.event("artifact_storage", "incomplete", reason="input_snapshot_failed")
             return 0
@@ -139,7 +145,10 @@ class ExperimentTests(unittest.TestCase):
             recorded = file.read_text(encoding="utf-8")
             self.assertNotIn(lease, recorded)
             self.assertNotIn("https://private/", recorded)
-        backend.upload.assert_called_once()
+        self.assertEqual(
+            [call.args[1].name for call in backend.upload.call_args_list],
+            ["room.ply", "room.collision.glb", "room.meta.json"],
+        )
 
     def test_unselected_job_uses_service_defaults(self):
         job, lease = str(uuid4()), str(uuid4())
@@ -342,10 +351,15 @@ finally:
             patch.object(attempt, "command", side_effect=run),
             patch("bangpick_worker.train_3dgs.shutil.which", side_effect=lambda name: name),
             patch("bangpick_worker.train_3dgs._validate_gaussian_ply"),
+            patch("bangpick_worker.train_3dgs.generate_scene_metadata") as metadata,
         ):
             output = train_3dgs(images, model, attempt.directory / "export", settings=self.settings,
                                 experiment=attempt, preserve=True)
         self.assertTrue(output.is_file())
+        metadata.assert_called_once_with(
+            attempt.directory / experiment_evidence.TRAIN_RUN / "config.yml",
+            output.with_name("room.meta.json"), ply_path=output,
+        )
         self.assertTrue((attempt.directory / experiment_evidence.TRAIN_RUN / "config.yml").is_file())
 
     def test_training_option_probe_timeout_uses_existing_failure_code(self):

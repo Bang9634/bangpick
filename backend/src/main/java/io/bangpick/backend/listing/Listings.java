@@ -32,7 +32,7 @@ class Listings {
     private static final BigDecimal CELL_CENTER = new BigDecimal("0.005");
     private static final java.util.regex.Pattern PLAIN_COORDINATE = java.util.regex.Pattern.compile("\\s*[+-]?\\d{1,3}(\\.\\d{1,12})?\\s*");
 
-    record PublicTour(UUID tourId, MediaTransfer transfer, MediaTransfer collision) {}
+    record PublicTour(UUID tourId, MediaTransfer transfer, MediaTransfer collision, MediaTransfer metadata) {}
     /** 투어와 같은 조회·트랜잭션에서 읽은 매물의 공개 버전 ID. 응답의 published 판단에 쓴다. */
     record Tours(List<ListingTour> tours, UUID publishedTourId) {}
     record Reviewed(ListingTour tour, UUID publishedTourId) {}
@@ -245,7 +245,7 @@ class Listings {
             files.revoke(link);
             throw missing();
         }
-        return new PublicTour(target.tourId(), link.transfer(), link.collision());
+        return new PublicTour(target.tourId(), link.transfer(), link.collision(), link.metadata());
     }
 
     /** 매물에 연결된 작업이 RESULT_READY가 되는 트랜잭션 안에서 투어 버전을 하나 만든다. */

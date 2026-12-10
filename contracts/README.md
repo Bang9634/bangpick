@@ -29,7 +29,7 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 | 브라우저 | `POST /api/media/jobs` | `{contentType, sizeBytes}` | `{jobId, transfer}` |
 | 브라우저 | `POST /api/media/jobs/{jobId}/input-complete` | 본문 없음 | `{jobId, status}` |
 | 브라우저 | `GET /api/media/jobs/{jobId}` | 본문 없음 | `{jobId, status, errorCode, attemptCount, retryAvailableAt}` |
-| 브라우저 | `POST /api/media/jobs/{jobId}/preview` | 본문 없음 | `{url, method, expiresAt, sizeBytes, collision}` |
+| 브라우저 | `POST /api/media/jobs/{jobId}/preview` | 본문 없음 | `{url, method, expiresAt, sizeBytes, collision, metadata}` |
 | Worker | `POST /api/internal/media/jobs/claim-next` | 본문 없음 | `{jobId, leaseId, leaseExpiresAt}` 또는 대기 작업이 없으면 `204 No Content` |
 | Worker | `POST /api/internal/media/jobs/{jobId}/claim` | `{leaseId: null}` 또는 기존 `leaseId` | `{leaseId, leaseExpiresAt, extension, transfer}` |
 | Worker | `POST /api/internal/media/jobs/{jobId}/input-failed` | `{leaseId, retryable}` | `{jobId, status}` (`QUEUED` 또는 `FAILED`) |
@@ -38,6 +38,7 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 | Worker | `POST /api/internal/media/jobs/{jobId}/heartbeat` | `{leaseId}` | `{leaseExpiresAt}` |
 | Worker | `POST /api/internal/media/jobs/{jobId}/result-upload` | `{leaseId, sizeBytes}` | `transfer` |
 | Worker | `POST /api/internal/media/jobs/{jobId}/collision-upload` | `{leaseId, sizeBytes}` | `transfer` |
+| Worker | `POST /api/internal/media/jobs/{jobId}/metadata-upload` | `{leaseId, sizeBytes}` | `transfer` |
 | Worker | `POST /api/internal/media/jobs/{jobId}/result-complete` | `{leaseId, skipCollision?}` | `{jobId, status}` |
 
 작업 조회의 `attemptCount`는 지금까지 점유된 횟수입니다. `errorCode`는 재시도를 기다리는 `QUEUED`(`attemptCount > 0`) 또는 `FAILED`일 때 마지막 실패 코드를 담고, 그 밖의 상태에서는 `null`입니다. 실패 코드에는 `INPUT_DOWNLOAD_FAILED`, `LEASE_EXPIRED`, [처리 실패 보고](#처리-실패-보고)의 코드가 포함됩니다. 새 점유가 시작되면 이전 시도의 코드는 응답에 나타나지 않습니다. `retryAvailableAt`은 재시도를 기다리는 `QUEUED`일 때 다시 선택될 수 있는 ISO 8601 시각이며 그 밖에는 `null`입니다. 이미 지난 시각일 수 있습니다. 사용자 안내 문구는 브라우저에서 정합니다. 다른 응답의 `{jobId, status}` 형식은 바뀌지 않습니다.
@@ -66,6 +67,33 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 - 읽기 권한은 PLY와 GLB 두 개를 발급합니다. 둘째 발급이 실패하거나 방문자 투어의 발급 후 재확인에서 공개 상태가 바뀌었으면 발급한 권한을 모두 회수합니다.
 - 수동 복구로 결과 키를 지울 때 충돌 키와 쓰기 권한도 함께 지웁니다.
 
+### 메타데이터 파일
+
+- `metadata-upload`는 유효한 Worker 점유와 기존 PLY 결과 키가 있어야 합니다. PLY 업로드 권한 발급 전에는 `409`입니다.
+- 키는 PLY와 같은 결과 접두사의 `outputs/<작업 ID>/<결과 ID>/room.meta.json`입니다. 재발급하면 이전 메타 쓰기 권한을 회수하고 같은 키로 새 권한을 발급합니다.
+- 선언 크기는 1~65,536 byte입니다. 현재 간소화한 카메라 설정 JSON을 대상으로 정한 초기 상한이며 공식 권장 수치는 아닙니다. 쓰기 URL은 기존 정책과 같이 최대 15분이며 점유 만료 시각을 넘지 않습니다.
+- Worker는 PLY → 충돌 GLB → 메타데이터 순서로 업로드한 뒤 완료를 보고합니다. `result-complete`는 메타데이터 키가 있으면 쓰기 권한을 회수하고 실제 객체 크기를 확인합니다. 객체 누락·크기 불일치는 `409`이며 완료 처리하지 않습니다. 백엔드는 JSON 내용을 읽거나 스키마를 검증하지 않습니다.
+- PLY 재업로드·재점유·만료 복구 시 이전 메타데이터 키·크기·쓰기 권한 정보를 초기화합니다. PLY 재업로드는 새 결과 접두사를 만들므로 GLB와 메타데이터도 함께 올려야 합니다. 이 처리는 이전 객체 자체의 삭제를 의미하지 않습니다.
+- 소유자 미리보기 응답의 `metadata`와 방문자 투어 응답의 `metadata`는 `{url, method, expiresAt, sizeBytes}` 형식의 읽기 정보입니다. PLY·GLB와 같은 만료 시각의 5분 URL을 발급합니다. 메타데이터가 없는 기존 결과는 `metadata: null`이며 완료·조회가 가능합니다.
+- 읽기 URL 발급이 중간에 실패하면 이미 발급한 권한을 모두 회수 시도합니다. 공개 상태 재확인에서 공개 해제·숨김을 발견한 경우에도 메타데이터를 포함한 발급 권한을 회수합니다. 기존 인증·소유권·공개 범위와 `no-store` 정책은 유지합니다.
+
+Worker가 생성하는 JSON 구조는 다음과 같습니다. 좌표값은 장면마다 계산하며 예시 숫자를 고정 적용하지 않습니다.
+
+| 필드 | 형식·의미 |
+| --- | --- |
+| `schemaVersion` | 정수 `1` |
+| `up` | PLY 좌표계에서 위를 향하는 유한한 단위 벡터 `[x, y, z]`. 현재 Worker는 Nerfstudio `up` 정렬 기준 `[0, 0, 1]` 사용 |
+| `startCamera.position` | PLY 좌표계의 유한한 위치 `[x, y, z]` |
+| `startCamera.forward` | 정면 방향의 유한한 단위 벡터. `up`과 평행하지 않으며 위아래 기울기가 포함될 수 있음 |
+| `startCamera.sourceImage` | 시작 카메라를 선택한 입력 이미지의 파일 이름. 절대 경로를 포함하지 않음 |
+| `floor` | 추정할 수 없으면 `null`, 성공하면 아래 네 필드를 가진 객체 |
+| `floor.normal` | 위쪽을 향하는 유한한 단위 법선 벡터 `[x, y, z]` |
+| `floor.height` | 평면 방정식 `normal · position = height`의 상수. 단순 Z 좌표나 미터 단위 높이가 아님 |
+| `floor.inlierRatio` | 필터링·표본 추출한 바닥 후보 중 최종 인라이어 비율. 전체 가우시안 비율이나 신뢰 확률이 아님 |
+| `floor.method` | 현재 `"ransac_svd"` |
+
+PLY·충돌 GLB·카메라·바닥은 동일한 좌표계·스케일을 사용합니다. 바닥 추정은 PLY 자체를 회전·수정하지 않습니다. 뷰어 적용 시 유효한 `floor.normal`을 우선 사용하고 없으면 `up`으로 대체하는 방향이며, PLY·GLB·카메라에 같은 회전을 적용해야 합니다. 프론트 정렬 적용은 별도 작업입니다. 실측 스케일·충돌 없는 시작점·닫힌 바닥과 천장을 보장하지 않습니다. 생성 규칙·초기 추정값·한계는 [Worker 안내](../gpu-worker/README.md#장면-메타데이터와-바닥-추정)에 있습니다.
+
 ### 처리 실패 보고
 
 `processing-failed`의 `retryable`은 필수이며 `false`만 허용합니다. `true`·누락은 `400`이고 작업 상태를 변경하지 않습니다. 연산 실패의 원인을 확인하지 않은 자동 재시도는 하지 않습니다. 입력 다운로드의 일시 오류 재시도와 운영자의 만료 복구 정책은 유지합니다.
@@ -84,14 +112,18 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 | 학습 입력·환경 | `INVALID_TRAINING_SETTINGS`, `INVALID_NERFSTUDIO_SETTINGS`, `TRAINING_IMAGES_NOT_FOUND`, `COLMAP_MODEL_FILES_MISSING`, `TRAINING_OUTPUT_EXISTS`, `NERFSTUDIO_NOT_FOUND`, `NERFSTUDIO_FAILED`, `NERFSTUDIO_TIMEOUT` |
 | 학습·내보내기 | `TRAINING_FAILED`, `TRAINING_TIMEOUT`, `TRAINING_CONFIG_NOT_FOUND`, `TRAINING_CHECKPOINT_NOT_FOUND`, `EXPORT_FAILED`, `EXPORT_TIMEOUT` |
 | PLY 검증 | `PLY_NOT_FOUND`, `INVALID_PLY_HEADER`, `INVALID_GAUSSIAN_DATA`, `PLY_SIZE_MISMATCH` |
-
+| 충돌 설정·실행 환경 | `INVALID_COLLISION_SETTINGS`, `SPLAT_TRANSFORM_NOT_FOUND`, `NODE_NOT_FOUND` |
+| 충돌 입력·출력 경로 | `COLLISION_PLY_NOT_FOUND`, `INVALID_COLLISION_PLY`, `COLLISION_OUTPUT_EXISTS` |
+| 충돌 메시 생성 | `COLLISION_MESH_FAILED`, `COLLISION_MESH_TIMEOUT`, `COLLISION_MESH_COMMAND_FAILED` |
+| 충돌 GLB 검증 | `COLLISION_GLB_NOT_FOUND`, `INVALID_COLLISION_GLB` |
+| 장면 메타데이터 생성 | `SCENE_METADATA_FAILED` |
 새 코드 추가 시 Worker 생성 코드·백엔드 허용 목록·이 계약·테스트를 함께 확인합니다. 브라우저에 표시할 안내 문구와 후속 조치는 코드와 구분합니다.
 
 ## 매물과 투어 공개
 
 [결정 0009](../docs/decisions/0009-listing-tour-versions.md)에 따른 API입니다.
 
-매물 API는 등록자·관리자·방문자 경로 모두 Google 로그인을 켠 환경(`BANGPICK_AUTH_ENABLED=true`)에서만 제공하며, 로그인을 끈 환경에서는 열리지 않습니다(세션 없는 조회 `401`, 상태 변경 `403`). 회원 세션으로 인증하고 매물 소유자를 확인하며, 상태를 바꾸는 요청에는 기존처럼 CSRF 토큰이 필요합니다. 로그인을 끈 개발 토큰 모드의 작업 소유자는 회원이 아니므로 매물을 가질 수 없습니다. 방문자 API(`/api/public/**`)는 로그인 없이 호출하며 공개 매물만 다룹니다. 관리자 API는 `/api/admin/**`의 기존 역할 확인을 따릅니다. 기존 Worker API와 처리 명령 인터페이스는 호환되며, 충돌 파일 업로드(`collision-upload`, `skipCollision`)만 선택적으로 추가됩니다.
+매물 API는 등록자·관리자·방문자 경로 모두 Google 로그인을 켠 환경(`BANGPICK_AUTH_ENABLED=true`)에서만 제공하며, 로그인을 끈 환경에서는 열리지 않습니다(세션 없는 조회 `401`, 상태 변경 `403`). 회원 세션으로 인증하고 매물 소유자를 확인하며, 상태를 바꾸는 요청에는 기존처럼 CSRF 토큰이 필요합니다. 로그인을 끈 개발 토큰 모드의 작업 소유자는 회원이 아니므로 매물을 가질 수 없습니다. 방문자 API(`/api/public/**`)는 로그인 없이 호출하며 공개 매물만 다룹니다. 관리자 API는 `/api/admin/**`의 기존 역할 확인을 따릅니다. 기존 Worker API와 처리 명령 인터페이스는 호환되며, 충돌 파일 업로드(`collision-upload`, `skipCollision`)와 메타데이터 업로드(`metadata-upload`)를 선택적으로 제공합니다.
 
 | 호출자 | HTTP·경로 | 요청 JSON | 성공 응답 |
 | --- | --- | --- | --- |
@@ -117,7 +149,7 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 | 관리자 | `POST /api/admin/listings/{listingId}/unhide` | 본문 없음 | `adminListing` (`DRAFT`) |
 | 방문자 | `GET /api/public/listings?bbox=minLng,minLat,maxLng,maxLat` | 본문 없음 | `[publicListing]` (최대 200개) |
 | 방문자 | `GET /api/public/listings/{listingId}` | 본문 없음 | `publicListingDetail` |
-| 방문자 | `POST /api/public/listings/{listingId}/tour` | 본문 없음 | `{tourId, transfer, collision}` |
+| 방문자 | `POST /api/public/listings/{listingId}/tour` | 본문 없음 | `{tourId, transfer, collision, metadata}` |
 
 ### 응답 형식
 
@@ -135,7 +167,7 @@ API 호출 순서와 파일이 이동하는 방향은 [OCI 전송 흐름도](../
 - `publicListing`은 `{listingId, title, regionName, approxLatitude, approxLongitude, propertyType, transactionType, roomStructure, roomCount, salePriceWon, depositWon, monthlyRentWon, areaM2}`입니다. 가격은 거래 유형에 맞는 것만 담고 나머지는 `null`입니다(매매는 매매가, 전세는 보증금, 월세·단기임대는 보증금과 월세). 저장된 다른 가격은 등록자 응답에만 남습니다.
 - `publicListingDetail`은 `publicListing`에 `description`, `maintenanceFeeWon`, `maintenanceIncluded`, `supplyAreaM2`, `floor`, `totalFloors`, `bathroomCount`, `direction`, `directionBasis`, `approvalYear`, `parkingAvailable`, `heatingType`, `moveInType`, `moveInDate`, `minContractMonths`, `petsAllowed`, `moveInRegistration`, `jeonseLoanAvailable`, `options`, `photos: [{photoId, transfer}]`를 더합니다. 사용승인일은 날짜 대신 연도(`approvalYear`)만 공개합니다. 지역명과 정확한 사용승인일·전체 층수를 함께 공개하면 건축물대장과 대조해 건물을 특정할 수 있기 때문입니다. 상세 주소, 건물명, 정확한 좌표, 소유자 ID, 작업 ID, 저장 키는 넣지 않습니다.
 - 시각은 ISO 8601입니다. 목록은 따로 적지 않으면 `createdAt` 내림차순입니다. 방문자 목록은 `listingId` 순으로 최대 200개를 반환합니다.
-- 방문자 `tour`의 `transfer`는 기존 형식이며 5분 읽기 URL입니다. `collision`은 [충돌 파일](#충돌-파일) 규칙을 따릅니다. 이 경로는 회원과 무관한 읽기 권한만 발급하므로 CSRF 검사에서 제외합니다.
+- 방문자 `tour`의 `transfer`는 기존 형식이며 5분 읽기 URL입니다. `collision`은 [충돌 파일](#충돌-파일), `metadata`는 [메타데이터 파일](#메타데이터-파일) 규칙을 따릅니다. 이 경로는 회원과 무관한 읽기 권한만 발급하므로 CSRF 검사에서 제외합니다.
 - 이 절의 모든 응답에는 `Cache-Control: no-store`가 붙습니다. 숨김·공개 해제 뒤 공유 캐시에 매물 정보가 남지 않게 하기 위함입니다.
 
 ### 위치 공개

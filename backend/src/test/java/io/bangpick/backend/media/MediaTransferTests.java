@@ -535,7 +535,11 @@ class MediaTransferTests {
                 "COLMAP_MATCHING_FAILED", "COLMAP_MATCHING_TIMEOUT",
                 "COLMAP_MAPPING_FAILED", "COLMAP_MAPPING_TIMEOUT",
                 "TRAINING_FAILED", "TRAINING_TIMEOUT", "EXPORT_FAILED", "EXPORT_TIMEOUT",
-                "NERFSTUDIO_NOT_FOUND", "PLY_NOT_FOUND", "PLY_SIZE_MISMATCH")) {
+                "NERFSTUDIO_NOT_FOUND", "PLY_NOT_FOUND", "PLY_SIZE_MISMATCH",
+                "INVALID_COLLISION_SETTINGS", "SPLAT_TRANSFORM_NOT_FOUND", "NODE_NOT_FOUND",
+                "COLLISION_PLY_NOT_FOUND", "INVALID_COLLISION_PLY", "COLLISION_OUTPUT_EXISTS",
+                "COLLISION_MESH_FAILED", "COLLISION_MESH_TIMEOUT", "COLLISION_MESH_COMMAND_FAILED",
+                "COLLISION_GLB_NOT_FOUND", "INVALID_COLLISION_GLB")) {
             String id = queueVideo();
             String workerPath = "/internal/media/jobs/" + id;
             String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
@@ -544,6 +548,8 @@ class MediaTransferTests {
                     .path("status").asString()).as(code).isEqualTo("FAILED");
             send(200, workerPath + "/processing-failed", WORKER, report);
             assertThat(jdbc.queryForObject("SELECT last_error_code FROM media_jobs WHERE id = ?", String.class, id))
+                    .as(code).isEqualTo(code);
+            assertThat(body(send(200, "/media/jobs/" + id, OWNER, null)).path("errorCode").asString())
                     .as(code).isEqualTo(code);
             assertThat(jdbc.queryForObject("SELECT available_at FROM media_jobs WHERE id = ?", Long.class, id)).isNull();
             assertThat(jdbc.queryForObject("SELECT attempt_count FROM media_jobs WHERE id = ?", Integer.class, id))
@@ -665,6 +671,160 @@ class MediaTransferTests {
         send(409, workerPath + "/heartbeat", WORKER, Map.of("leaseId", lease));
         assertThat(jdbc.queryForObject("SELECT lease_expires FROM media_jobs WHERE id = ?", Long.class, id))
                 .isZero();
+    }
+
+    @Test
+    void collisionUploadRequiresPlyAndVerifiedSizeBeforeCompletion() throws Exception {
+        String id = queueVideo();
+        String workerPath = "/internal/media/jobs/" + id;
+        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
+
+        send(409, workerPath + "/collision-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 40));
+        var ply = body(send(200, workerPath + "/result-upload", WORKER,
+                Map.of("leaseId", lease, "sizeBytes", 80)));
+        storage.put(url(ply), 80);
+        send(400, workerPath + "/collision-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 0));
+        send(400, workerPath + "/collision-upload", WORKER,
+                Map.of("leaseId", lease, "sizeBytes", 64L * 1024 * 1024 + 1));
+        var collision = body(send(200, workerPath + "/collision-upload", WORKER,
+                Map.of("leaseId", lease, "sizeBytes", 40)));
+        String plyKey = storage.permissions(url(ply)).key();
+        assertThat(storage.permissions(url(collision)).key())
+                .isEqualTo(plyKey.replace("room.ply", "room.collision.glb"));
+
+        send(409, workerPath + "/result-complete", WORKER, Map.of("leaseId", lease));
+        collision = body(send(200, workerPath + "/collision-upload", WORKER,
+                Map.of("leaseId", lease, "sizeBytes", 40)));
+        storage.put(url(collision), 39);
+        send(409, workerPath + "/result-complete", WORKER, Map.of("leaseId", lease));
+        assertThat(jdbc.queryForObject("SELECT status FROM media_jobs WHERE id = ?", String.class, id))
+                .isEqualTo("PROCESSING");
+
+        // 완료 확인에서 기존 URL이 회수되므로 새 URL로 올바른 크기의 파일을 재전송함.
+        collision = body(send(200, workerPath + "/collision-upload", WORKER,
+                Map.of("leaseId", lease, "sizeBytes", 40)));
+        storage.put(url(collision), 40);
+        assertThat(body(send(200, workerPath + "/result-complete", WORKER, Map.of("leaseId", lease)))
+                .path("status").asString()).isEqualTo("RESULT_READY");
+        var preview = body(send(200, "/media/jobs/" + id + "/preview", OWNER, Map.of()));
+        assertThat(preview.path("collision").path("sizeBytes").asLong()).isEqualTo(40);
+    }
+
+    @Test
+    void reuploadedPlyResetsCollisionAndTheNewBundleCompletesTogether() throws Exception {
+        String id = queueVideo();
+        String workerPath = "/internal/media/jobs/" + id;
+        String lease = body(send(200, workerPath + "/claim", WORKER, Map.of())).path("leaseId").asString();
+        var firstPly = body(send(200, workerPath + "/result-upload", WORKER,
+                Map.of("leaseId", lease, "sizeBytes", 80)));
+        var firstCollision = body(send(200, workerPath + "/collision-upload", WORKER,
+                Map.of("leaseId", lease, "sizeBytes", 40)));
+        String firstPlyKey = storage.permissions(url(firstPly)).key();
+        storage.put(url(firstPly), 80);
+        storage.put(url(firstCollision), 40);
+
+        var secondPly = body(send(200, workerPath + "/result-upload", WORKER,
+                Map.of("leaseId", lease, "sizeBytes", 80)));
+        assertThat(storage.permissions(url(firstCollision))).isNull();
+        assertThat(jdbc.queryForObject("SELECT collision_key FROM media_jobs WHERE id = ?", String.class, id))
+                .isNull();
+        String secondPlyKey = storage.permissions(url(secondPly)).key();
+        assertThat(secondPlyKey).isNotEqualTo(firstPlyKey);
+        storage.put(url(secondPly), 80);
+        var secondCollision = body(send(200, workerPath + "/collision-upload", WORKER,
+                Map.of("leaseId", lease, "sizeBytes", 40)));
+        assertThat(storage.permissions(url(secondCollision)).key())
+                .isEqualTo(secondPlyKey.replace("room.ply", "room.collision.glb"));
+        storage.put(url(secondCollision), 40);
+        send(200, workerPath + "/result-complete", WORKER, Map.of("leaseId", lease));
+    }
+
+    @Test
+    void metadataUploadRequiresWorkerLeaseAndPlyAndRefreshesItsGrant() throws Exception {
+        String id = queueVideo();
+        String path = "/internal/media/jobs/" + id;
+        String lease = body(send(200, path + "/claim", WORKER, Map.of())).path("leaseId").asString();
+        var request = Map.of("leaseId", lease, "sizeBytes", 256);
+        send(401, path + "/metadata-upload", OWNER, request);
+        send(409, path + "/metadata-upload", WORKER, request);
+
+        var ply = body(send(200, path + "/result-upload", WORKER,
+                Map.of("leaseId", lease, "sizeBytes", 80)));
+        send(409, path + "/metadata-upload", WORKER,
+                Map.of("leaseId", UUID.randomUUID().toString(), "sizeBytes", 256));
+        send(400, path + "/metadata-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 0));
+        send(400, path + "/metadata-upload", WORKER,
+                Map.of("leaseId", lease, "sizeBytes", 64L * 1024 + 1));
+
+        var first = body(send(200, path + "/metadata-upload", WORKER, request));
+        String expectedKey = storage.permissions(url(ply)).key().replace("room.ply", "room.meta.json");
+        assertThat(first.path("method").asString()).isEqualTo("PUT");
+        assertThat(storage.permissions(url(first)).key()).isEqualTo(expectedKey);
+
+        var second = body(send(200, path + "/metadata-upload", WORKER, request));
+        assertThat(storage.permissions(url(first))).isNull();
+        assertThat(storage.permissions(url(second)).key()).isEqualTo(expectedKey);
+        MediaJob job = new MediaJobRepository(jdbc).findById(UUID.fromString(id)).orElseThrow();
+        assertThat(job.metadataGrantId()).isNotBlank();
+        assertThat(job.metadataKey()).isEqualTo(expectedKey);
+        assertThat(job.metadataBytes()).isEqualTo(256L);
+    }
+
+    @Test
+    void expiredLeaseCannotRequestMetadataUpload() throws Exception {
+        String id = queueVideo();
+        String path = "/internal/media/jobs/" + id;
+        String lease = body(send(200, path + "/claim", WORKER, Map.of())).path("leaseId").asString();
+        send(200, path + "/result-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 80));
+        jdbc.update("UPDATE media_jobs SET lease_expires = 0 WHERE id = ?", id);
+        send(409, path + "/metadata-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 256));
+        assertThat(jdbc.queryForObject("SELECT metadata_key FROM media_jobs WHERE id = ?", String.class, id))
+                .isNull();
+    }
+
+    @Test
+    void metadataMustExistAndMatchItsSizeBeforeCompletionAndPreview() throws Exception {
+        String id = queueVideo();
+        String path = "/internal/media/jobs/" + id;
+        String lease = body(send(200, path + "/claim", WORKER, Map.of())).path("leaseId").asString();
+        var ply = body(send(200, path + "/result-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 80)));
+        storage.put(url(ply), 80);
+        var metadata = body(send(200, path + "/metadata-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 256)));
+        send(409, path + "/result-complete", WORKER, Map.of("leaseId", lease));
+        assertThat(storage.permissions(url(metadata))).isNull();
+        metadata = body(send(200, path + "/metadata-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 256)));
+        storage.put(url(metadata), 255);
+        send(409, path + "/result-complete", WORKER, Map.of("leaseId", lease));
+        metadata = body(send(200, path + "/metadata-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 256)));
+        storage.put(url(metadata), 256);
+        send(200, path + "/result-complete", WORKER, Map.of("leaseId", lease));
+        assertThat(storage.permissions(url(metadata))).isNull();
+        MediaJob job = new MediaJobRepository(jdbc).findById(UUID.fromString(id)).orElseThrow();
+        assertThat(job.metadataGrantId()).isNull();
+        var preview = body(send(200, "/media/jobs/" + id + "/preview", OWNER, Map.of()));
+        assertThat(preview.path("metadata").path("sizeBytes").asLong()).isEqualTo(256);
+        assertThat(preview.path("metadata").path("expiresAt")).isEqualTo(preview.path("expiresAt"));
+    }
+
+    @Test
+    void newPlyUploadAndExpiredRecoveryClearOldMetadata() throws Exception {
+        String id = queueVideo();
+        String path = "/internal/media/jobs/" + id;
+        String lease = body(send(200, path + "/claim", WORKER, Map.of())).path("leaseId").asString();
+        send(200, path + "/result-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 80));
+        var old = body(send(200, path + "/metadata-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 256)));
+        send(200, path + "/result-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 80));
+        assertThat(storage.permissions(url(old))).isNull();
+        assertThat(new MediaJobRepository(jdbc).findById(UUID.fromString(id)).orElseThrow().metadataKey()).isNull();
+        var current = body(send(200, path + "/metadata-upload", WORKER, Map.of("leaseId", lease, "sizeBytes", 256)));
+        jdbc.update("UPDATE media_jobs SET lease_expires = 0 WHERE id = ?", id);
+        send(200, path + "/recover-expired", RECOVERY,
+                Map.of("leaseId", lease, "previousExecutionStopped", true, "retryable", true));
+        assertThat(storage.permissions(url(current))).isNull();
+        MediaJob recovered = new MediaJobRepository(jdbc).findById(UUID.fromString(id)).orElseThrow();
+        assertThat(recovered.metadataGrantId()).isNull();
+        assertThat(recovered.metadataKey()).isNull();
+        assertThat(recovered.metadataBytes()).isNull();
     }
 
     private String queueVideo() throws Exception {

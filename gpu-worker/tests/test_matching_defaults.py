@@ -82,6 +82,7 @@ class MatchingDefaultTests(unittest.TestCase):
 
                 def write_ply(*arguments):
                     generated.write_bytes(b"ply")
+                    generated.with_name("room.meta.json").write_text("{}", encoding="utf-8")
                     return generated
 
                 calls.train.side_effect = write_ply
@@ -105,15 +106,25 @@ class MatchingDefaultTests(unittest.TestCase):
                 arguments = ["bangpick-worker", "build-3d-scene"]
                 if selected is not None:
                     arguments.extend(["--matching", selected])
-                environment = {"BANGPICK_INPUT_VIDEO": "input.mp4", "BANGPICK_OUTPUT_PLY": "room.ply"}
+                environment = {
+                    "BANGPICK_INPUT_VIDEO": "input.mp4",
+                    "BANGPICK_OUTPUT_PLY": "room.ply",
+                    "BANGPICK_SPLAT_TRANSFORM_SCRIPT": "collision-cli.mjs",
+                }
                 with (
                     patch.object(sys, "argv", arguments),
                     patch.dict(os.environ, environment),
+                    patch.object(cli, "resolve_collision_tools", return_value=(Path("collision-cli.mjs"), "node")),
+                    patch.object(cli, "generate_collision_mesh") as collision,
                     patch.object(cli, "build_3d_scene") as build,
                     patch.object(cli, "Transfers") as transfers,
                 ):
                     cli.main()
                 build.assert_called_once_with(Path("input.mp4"), Path("room.ply"), matching=expected)
+                collision.assert_called_once_with(
+                    Path("room.ply"), Path("collision"),
+                    splat_transform_script=Path("collision-cli.mjs"), node_executable="node",
+                )
                 transfers.assert_not_called()
 
     def test_removed_retry_flag_is_rejected_by_queue_commands(self):

@@ -61,6 +61,8 @@ class MediaWorkerLocalFlowTests {
     private static final byte[] INPUT = "synthetic-transfer-input".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     private static final byte[] PLY = "ply\nformat ascii 1.0\nend_header\n"
             .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    private static final byte[] COLLISION = "synthetic-collision-output"
+            .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
 
     @org.springframework.boot.test.context.TestConfiguration(proxyBeanMethods = false)
     static class StorageConfiguration {
@@ -108,7 +110,9 @@ class MediaWorkerLocalFlowTests {
         assertThat(source).isDirectory();
         String processor = "import os; from pathlib import Path; "
                 + "assert Path(os.environ['BANGPICK_INPUT_VIDEO']).read_bytes() == " + repr(INPUT) + "; "
-                + "Path(os.environ['BANGPICK_OUTPUT_PLY']).write_bytes(" + repr(PLY) + ")";
+                + "p=Path(os.environ['BANGPICK_OUTPUT_PLY']); p.write_bytes(" + repr(PLY) + "); "
+                + "g=p.parent/'collision'/'room.collision.glb'; g.parent.mkdir(); "
+                + "g.write_bytes(" + repr(COLLISION) + ")";
         var command = new ProcessBuilder(python.toString(), "-m", "bangpick_worker", "process-next",
                 "--work-dir", workDir.toString(), "--", python.toString(), "-c", processor);
         command.redirectErrorStream(true);
@@ -128,18 +132,74 @@ class MediaWorkerLocalFlowTests {
 
         assertThat(body(send(client, "GET", "/media/jobs/" + jobId, OWNER, null), 200)
                 .path("status").asString()).isEqualTo("RESULT_READY");
-        String previewUrl = body(send(client, "POST", "/media/jobs/" + jobId + "/preview", OWNER, null), 200)
-                .path("url").asString();
+        JsonNode previewFiles = body(send(client, "POST", "/media/jobs/" + jobId + "/preview", OWNER, null), 200);
+        String previewUrl = previewFiles.path("url").asString();
         HttpResponse<byte[]> preview = client.send(HttpRequest.newBuilder(URI.create(previewUrl)).GET().build(),
                 HttpResponse.BodyHandlers.ofByteArray());
         assertThat(preview.statusCode()).isEqualTo(200);
         assertThat(preview.body()).isEqualTo(PLY);
+        String collisionUrl = previewFiles.path("collision").path("url").asString();
+        HttpResponse<byte[]> collision = client.send(HttpRequest.newBuilder(URI.create(collisionUrl)).GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(collision.statusCode()).isEqualTo(200);
+        assertThat(collision.body()).isEqualTo(COLLISION);
+    }
+
+    @Test
+    void workerUploadsPlyAndCollisionThroughHttpsAndPreviewReturnsBothFiles() throws Exception {
+        HttpClient client = HttpClient.newBuilder().sslContext(storage.trustContext).build();
+        JsonNode created = body(send(client, "POST", "/media/jobs", OWNER,
+                "{\"contentType\":\"video/mp4\",\"sizeBytes\":" + INPUT.length + "}"), 200);
+        String jobId = created.path("jobId").asString();
+        assertThat(client.send(HttpRequest.newBuilder(URI.create(created.path("transfer").path("url").asString()))
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(INPUT)).build(), HttpResponse.BodyHandlers.discarding())
+                .statusCode()).isEqualTo(200);
+        body(send(client, "POST", "/media/jobs/" + jobId + "/input-complete", OWNER, null), 200);
+
+        // GLB 생성·구조는 Worker 테스트에서 검사하고, 여기서는 실제 HTTPS 전송 바이트를 확인함.
+        byte[] collisionBytes = "collision-transport-fixture".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        Path python = Path.of(System.getenv("BANGPICK_WORKER_E2E_PYTHON"));
+        Path source = Path.of("..", "gpu-worker", "src").toAbsolutePath().normalize();
+        String processor = "import os; from pathlib import Path; "
+                + "assert Path(os.environ['BANGPICK_INPUT_VIDEO']).read_bytes() == " + repr(INPUT) + "; "
+                + "output=Path(os.environ['BANGPICK_OUTPUT_PLY']); output.write_bytes(" + repr(PLY) + "); "
+                + "collision=output.parent/'collision'/'room.collision.glb'; collision.parent.mkdir(); "
+                + "collision.write_bytes(" + repr(collisionBytes) + ")";
+        var command = new ProcessBuilder(python.toString(), "-m", "bangpick_worker", "process-next",
+                "--work-dir", workDir.toString(), "--", python.toString(), "-c", processor);
+        command.redirectErrorStream(true);
+        command.environment().put("PYTHONPATH", source.toString());
+        command.environment().put("PYTHONIOENCODING", "utf-8");
+        command.environment().put("SSL_CERT_FILE", storage.certificate.toString());
+        command.environment().put("BANGPICK_API_URL", apiUrl());
+        command.environment().put("BANGPICK_MEDIA_WORKER_TOKEN", WORKER);
+        Process worker = command.start();
+        if (!worker.waitFor(30, TimeUnit.SECONDS)) {
+            worker.destroyForcibly();
+            worker.waitFor();
+            throw new AssertionError("Worker did not finish within 30 seconds");
+        }
+        String output = new String(worker.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(worker.exitValue()).as(output).isZero();
+        assertThat(body(send(client, "GET", "/media/jobs/" + jobId, OWNER, null), 200)
+                .path("status").asString()).isEqualTo("RESULT_READY");
+        JsonNode preview = body(send(client, "POST", "/media/jobs/" + jobId + "/preview", OWNER, null), 200);
+        assertThat(preview.path("collision").path("sizeBytes").asLong()).isEqualTo(collisionBytes.length);
+        for (var artifact : Map.of(preview.path("url").asString(), PLY,
+                preview.path("collision").path("url").asString(), collisionBytes).entrySet()) {
+            HttpResponse<byte[]> response = client.send(
+                    HttpRequest.newBuilder(URI.create(artifact.getKey())).GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.body()).isEqualTo(artifact.getValue());
+        }
     }
 
     @Test
     void workerReportsStageFailureThroughBackendAndStopsBeforeResultUpload() throws Exception {
         for (String code : java.util.List.of("FRAME_EXTRACTION_TIMEOUT", "COLMAP_MAPPING_TIMEOUT",
-                "TRAINING_TIMEOUT", "EXPORT_TIMEOUT")) {
+                "TRAINING_TIMEOUT", "EXPORT_TIMEOUT", "NODE_NOT_FOUND",
+                "COLLISION_MESH_TIMEOUT", "INVALID_COLLISION_GLB")) {
             HttpClient client = HttpClient.newBuilder().sslContext(storage.trustContext).build();
             JsonNode created = body(send(client, "POST", "/media/jobs", OWNER,
                     "{\"contentType\":\"video/mp4\",\"sizeBytes\":" + INPUT.length + "}"), 200);
@@ -154,8 +214,11 @@ class MediaWorkerLocalFlowTests {
             Path source = Path.of("..", "gpu-worker", "src").toAbsolutePath().normalize();
             // 실제 연산만 실패 예외로 대체하고, 실패 파일 생성과 보고는 실제 Worker로 실행함.
             String processor = "import sys; from unittest.mock import patch; "
+                    + "import os; from pathlib import Path; "
                     + "from bangpick_worker import __main__ as cli; "
                     + "from bangpick_worker.train_3dgs import TrainingError; "
+                    + "os.environ['BANGPICK_SPLAT_TRANSFORM_SCRIPT']='fixture-cli.mjs'; "
+                    + "patch.object(cli, 'resolve_collision_tools', return_value=(Path('fixture-cli.mjs'), 'node')).start(); "
                     + "patch.object(cli, 'build_3d_scene', side_effect=TrainingError('injected failure', code='"
                     + code + "')).start(); sys.argv=['worker', 'build-3d-scene']; cli.main()";
             var command = new ProcessBuilder(python.toString(), "-m", "bangpick_worker", "process-next",

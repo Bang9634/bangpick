@@ -34,7 +34,9 @@ class Backend:
         self.claim_next_calls = 0
         self.fail_claim = False
         self.uploaded = None
+        self.uploads = []
         self.fail_upload = False
+        self.fail_collision_upload = False
         self.fail_completion = False
         self.fail_download = False
         self.fail_heartbeat = False
@@ -58,8 +60,8 @@ class Backend:
             if self.fail_heartbeat:
                 raise TransferError("Heartbeat unavailable")
             return {"leaseExpiresAt": "2026-11-19T12:00:00Z"}
-        if action == "result-upload":
-            return {"sizeBytes": payload["sizeBytes"]}
+        if action in {"result-upload", "collision-upload", "metadata-upload"}:
+            return {"sizeBytes": payload["sizeBytes"], "action": action}
         if action == "result-complete":
             if self.fail_completion:
                 raise TransferError("Completion unavailable")
@@ -80,7 +82,10 @@ class Backend:
             self.on_upload()
         if self.fail_upload:
             raise TransferError("Upload unavailable")
+        if self.fail_collision_upload and grant.get("action") == "collision-upload":
+            raise TransferError("Collision upload unavailable")
         self.uploaded = (path, path.read_bytes())
+        self.uploads.append(self.uploaded)
 
 
 def process_args(work_dir: Path, command: list[str], retryable: bool = False) -> Namespace:
@@ -159,13 +164,19 @@ class ProcessNextTests(unittest.TestCase):
 
         self.assertEqual(backend.claim_next_calls, 1)
         self.assertTrue(expected_ply.is_file(), f"결과 PLY가 없습니다: {expected_ply}")
-
-        upload.assert_called_once()
-        self.assertEqual(upload.call_args.args[1], expected_ply)
+        expected_collision = expected_ply.parent / "collision" / "room.collision.glb"
+        self.assertTrue(expected_collision.is_file(), "충돌 GLB가 없습니다")
+        expected_metadata = expected_ply.with_name("room.meta.json")
+        self.assertTrue(expected_metadata.is_file(), "메타데이터가 없습니다")
+        self.assertEqual(upload.call_count, 3)
+        self.assertEqual(
+            [call.args[1] for call in upload.call_args_list],
+            [expected_ply, expected_collision, expected_metadata],
+        )
 
         actions = [action for action, _ in backend.actions]
         self.assertIn("heartbeat", actions)
-        self.assertEqual(actions[-2:], ["result-upload", "result-complete"])
+        self.assertEqual(actions[-4:], ["result-upload", "collision-upload", "metadata-upload", "result-complete"])
         print(f"검증한 PLY: {expected_ply}")
 
 
@@ -180,6 +191,18 @@ class ProcessNextTests(unittest.TestCase):
             attempt_dir = work_dir / backend.job_id / "attempts" / backend.lease
             # 입력 영상 경로를 확인한 뒤 FFmpeg를 시작하기 전에 전처리가 실패하도록 한다.
             (attempt_dir / "images").mkdir(parents=True)
+            script = work_dir / "unused-collision-cli.py"
+            script.write_text("raise AssertionError('must stop before collision')", encoding="utf-8")
+            # 사전 검사만 통과시키고 실제 외부 도구 실행 전의 전처리 실패를 확인함.
+            environment.update({
+                "BANGPICK_SPLAT_TRANSFORM_SCRIPT": str(script),
+                "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""),
+            })
+            node = work_dir / ("node.exe" if os.name == "nt" else "node")
+            shutil.copyfile(sys.executable, node)
+            if os.name != "nt":
+                node.chmod(0o755)
+            environment["PATH"] = str(work_dir) + os.pathsep + environment["PATH"]
 
             stderr_path = work_dir / "child-stderr.txt"
             with stderr_path.open("wb") as stderr, patch.dict(os.environ, environment):
