@@ -46,6 +46,53 @@ docker compose down
 
 실제 적용값과 기본값은 `compose.yaml`·`.env.example`·백엔드 `application.properties`를 확인합니다. Vite 개발 서버를 쓰면서 API 포트를 바꾸면 프론트 프록시 대상도 조정해야 합니다. 개별 실행 방법은 [프론트엔드](../frontend/README.md)·[백엔드](../backend/README.md) 안내를 참고합니다.
 
+## 서버용 Compose
+
+서버에서는 루트 `compose.yaml`에 `infra/compose.deploy.yaml`을 겹칩니다. MySQL과 Spring Boot는 Compose 네트워크에서 연결하고, 호스트의 `127.0.0.1:8088`에 바인딩한 프론트 Nginx가 `/api/`를 백엔드로 전달합니다. HTTPS 프록시나 터널은 이 루프백 포트를 대상으로 삼습니다. 컨테이너는 호스트 재부팅 뒤 다시 시작하며 DB는 Compose 볼륨에 보존합니다.
+
+저장소 루트에 `.oci` 디렉터리를 만들거나 `BANGPICK_OCI_HOST_DIR`에 서버의 별도 디렉터리를 지정합니다. 미디어를 켜는 경우 그 디렉터리에 `config`와 서명 키를 준비하고, 프로필의 `key_file`에는 `/run/bangpick/oci/` 아래의 컨테이너 경로를 적습니다. 설정과 키는 백엔드 컨테이너의 `app` 사용자에게 읽기 권한을 주고 마운트는 읽기 전용으로 유지합니다. 서버 환경변수에 DB 비밀번호와 필요한 미디어 설정을 넣습니다. [OCI 설정과 권한](../backend/README.md#oci-파일-전송-개발-환경)
+
+```sh
+docker compose -f compose.yaml -f infra/compose.deploy.yaml config --quiet
+docker compose -f compose.yaml -f infra/compose.deploy.yaml up --build -d --wait
+curl -fsS http://127.0.0.1:8088/api/actuator/health
+```
+
+백엔드 컨테이너만 교체한 경우 Nginx가 새 컨테이너 주소를 조회하도록 프론트를 재시작한 뒤 상태를 확인합니다. `WEB_PORT`를 바꿨다면 프록시와 상태 확인에도 같은 포트를 사용합니다.
+
+Google 로그인을 사용할 때는 `BANGPICK_WEB_ORIGIN`에 브라우저가 여는 HTTPS 주소를 사용하고, Google OAuth에 같은 주소의 `/api/login/oauth2/code/google`을 등록합니다. 카카오 지도도 브라우저가 여는 주소를 Web 플랫폼에 등록해야 합니다. [Google 로그인](../backend/README.md#google-로그인-개발-환경) · [카카오 지도](../frontend/README.md#방문자-지도)
+
+### 운영 환경변수와 GPU 연결
+
+Windows에서는 `%LOCALAPPDATA%\bangpick-deploy\compose.env`를 배포 계정으로 편집합니다. 배포 스크립트가 매번 이 파일을 읽습니다. 기존 MySQL 볼륨을 계속 쓸 경우 `DB_PASSWORD`와 `MYSQL_ROOT_PASSWORD`는 해당 DB에 설정된 값과 맞춥니다.
+
+| 기능 | 서버에 설정할 값 |
+| --- | --- |
+| Google 로그인과 매물 API | `BANGPICK_AUTH_ENABLED=true`, `BANGPICK_WEB_ORIGIN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+| 카카오 지도 | `VITE_KAKAO_MAP_APP_KEY`. 프론트 이미지를 빌드할 때 반영됩니다. |
+| 영상과 투어 | OCI `config`·서명 키와 `OCI_NAMESPACE`, `OCI_BUCKET`, `OCI_REGION`, `OCI_CONFIG_PROFILE`, `BANGPICK_MEDIA_WORKER_TOKEN`을 준비한 뒤 `BANGPICK_MEDIA_ENABLED=true`로 설정합니다. |
+
+GPU Worker의 비공개 실행 환경에는 `BANGPICK_API_URL=https://<배포 호스트>/api`와 서버와 같은 `BANGPICK_MEDIA_WORKER_TOKEN`을 설정합니다. 별도 GPU PC나 Runpod Pod에서 HTTPS로 백엔드에 접속해 작업을 가져오고, 파일은 발급받은 임시 URL로 OCI와 직접 전송합니다. 작업 디렉터리는 영속 볼륨에 둡니다. 첫 연결 검증은 영상 하나가 `QUEUED`에서 `RESULT_READY`까지 전환되고 소유자가 결과를 미리 볼 수 있는지 확인합니다. [학습 이미지와 Worker 실행](#runpod-worker-이미지) · [전송 계약](../contracts/README.md#영상ply-전송)
+
+### Windows 자동 배포
+
+Windows OpenSSH와 Docker Desktop의 Linux 엔진을 배포 계정에서 사용합니다. 체크아웃은 `%LOCALAPPDATA%\bangpick-deploy\source`, 서버 환경 파일은 같은 상위 폴더의 `compose.env`에 둡니다. `infra/deploy.ps1`은 공개 이미지 다운로드에 배포 전용 Docker CLI 설정을 사용하고 `dockerDesktopLinuxEngine` 파이프에 연결합니다. Windows 대화형 세션의 자격 증명 저장소는 SSH 세션에서 사용할 수 없어 분리했습니다. 스크립트는 이미지를 빌드하고 컨테이너를 기동한 뒤 프론트 프록시를 통해 API 상태를 확인합니다. Docker Desktop 자체가 실행 중이어야 합니다.
+
+공개 HTTPS에는 서버의 프론트 루프백 포트를 향하는 Cloudflare Tunnel을 사용합니다. SSH는 Tailscale을 통해 접속합니다. [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/get-started/) · [Windows OpenSSH](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh-overview)
+
+GitHub Actions의 [Deploy 워크플로](../.github/workflows/deploy.yml)는 `main`의 push CI가 성공한 뒤 실행됩니다. 서버의 `main`이 CI에서 검증한 커밋과 다르면 최신 CI 실행에 배포를 맡깁니다. GitHub `production` 환경에는 다음 값을 설정합니다.
+
+| 이름 | 종류 | 값 |
+| --- | --- | --- |
+| `TS_OAUTH_CLIENT_ID`, `TS_AUDIENCE` | Variables | 이 저장소의 배포 워크플로용 Tailscale OIDC 클라이언트 ID와 대상 값 |
+| `DEPLOY_HOST`, `DEPLOY_USER` | Variables | 서버의 Tailscale 주소와 Windows OpenSSH 계정 |
+| `DEPLOY_KNOWN_HOSTS` | Variable | 서버 측 지문과 대조한 SSH 호스트 공개키 한 줄 |
+| `DEPLOY_SSH_KEY` | Secret | 자동 배포 전용 SSH 개인키. 공개키는 Windows 배포 계정에 등록 |
+
+서버에 `infra/invoke-ci.ps1`을 `%LOCALAPPDATA%\bangpick-deploy\invoke-ci.ps1`로 복사합니다. 자동 배포 전용 공개키의 `authorized_keys` 항목에 `restrict,command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File C:/<배포 경로>/invoke-ci.ps1"`을 붙입니다. 이 명령은 전달받은 SHA를 검증하고 현재 `main`과 일치할 때 서버 체크아웃을 fast-forward한 뒤 배포 스크립트를 실행합니다. 수동 접속에 쓰는 공개키는 별도 항목으로 둡니다.
+
+Tailscale에서 OIDC 신뢰 대상을 이 저장소의 `production` 배포로 제한하고 `tag:bangpick-deploy`에서 대상 서버의 TCP 22만 허용합니다. [Tailscale OIDC 설정](https://tailscale.com/docs/features/workload-identity-federation)
+
 ## Worker 컨테이너
 
 전송 명령은 GPU 없이 사용할 수 있습니다. 이 예시는 컨테이너 패키징과 명령 도움말만 확인합니다. 실제 전송은 [Worker 안내](../gpu-worker/README.md)의 환경변수와 작업 인자가 필요하고, 로컬에서는 호스트에서 실행하는 편이 간단합니다.
