@@ -113,6 +113,83 @@ PLY 내보내기 30분은 단독 실측 근거가 확보되기 전의 임시 상
 
 근거: [AWS Batch — Job timeouts](https://docs.aws.amazon.com/batch/latest/userguide/job_timeouts.html)
 
+### B00 Instrumented Baseline
+
+`process-next`, `work-loop`, 독립 `build-3d-scene`에서 `--experiment-config` 또는 `BANGPICK_EXPERIMENT_CONFIG`로 켭니다. 설정 파일 경로는 CLI가 우선하며, JSON의 상대 `root`는 파일의 부모 디렉터리를 기준으로 해석합니다. 서비스 실행은 내장 `build-3d-scene` 처리 명령을 사용합니다.
+
+```json
+{
+  "root": "/workspace/experiments",
+  "job_id": "11111111-1111-4111-8111-111111111111",
+  "profile": true,
+  "preserve_artifacts": true,
+  "min_free_mib": 10240
+}
+```
+
+`job_id`를 실제 테스트 Job ID로 바꿉니다. 기본값은 모든 작업입니다. 큐 점유 순서는 백엔드가 정하므로 B00은 다른 작업이 없는 개발 큐에서 실행합니다. `min_free_mib`의 기본값은 0이며, 예시의 10 GiB는 실측 요구량이 아닙니다. 남은 공간이 설정값보다 작으면 증거를 불완전으로 표시하고 Worker 작업 경로에서 처리를 시도합니다.
+
+| 설정 | 생략 시 적용 |
+| --- | --- |
+| `fps`, `jpeg_quality` | 6, 2 |
+| `matching`, `single_camera`, `max_num_matches` | `exhaustive`, `true`, 12000 |
+| `camera_model`, `sift_max_num_features`, `sift_peak_threshold` | 설치된 COLMAP 기본값 |
+| `max_iterations`, `downscale_factor` | 20000, 1 |
+| `seed`, `camera_optimizer`, `scale_regularization` | 설치된 Nerfstudio 기본값 |
+| `densify_grad_thresh`, `densify_size_thresh`, `stop_split_at`, `cull_alpha_thresh`, `cull_scale_thresh` | 설치된 Nerfstudio 기본값 |
+
+실험 대상의 매칭은 백엔드 명시값 → 명시한 `--matching` → JSON `matching` → `exhaustive` 순입니다. `{matching}`은 자리표시자이며 CLI 명시값으로 집계하지 않습니다. `profile`과 `preserve_artifacts`의 기본값은 `true`입니다.
+
+RunPod 이미지 안에서 승인된 영상 작업 한 건을 처리합니다. API 주소와 Worker 토큰은 기존 환경 변수로 전달합니다.
+
+```sh
+bangpick-worker process-next --work-dir /workspace/bangpick-worker \
+    --experiment-config /workspace/b00.json -- \
+    /opt/bangpick-runtime/.venv/bin/python -m bangpick_worker build-3d-scene --matching '{matching}'
+```
+
+독립 실행은 `BANGPICK_INPUT_VIDEO`, `BANGPICK_OUTPUT_PLY`와 함께 `bangpick-worker build-3d-scene --experiment-config /workspace/b00.json`을 사용합니다.
+
+```text
+<root>/<job-id 또는 standalone>/<attempt-uuid>/
+├── manifest.json, environment.json
+├── input/source.<mp4|mov|webm>
+├── images/frame_*.jpg
+├── colmap/
+│   ├── database.db, images.txt, summary.json
+│   └── sparse/<model>/{cameras,images,points3D}.bin
+├── registration-coverage.json
+├── training/
+│   ├── scene/splatfacto/train/
+│   │   ├── config.yml, dataparser_transforms.json, events.out.tfevents.*
+│   │   └── nerfstudio_models/step-*.ckpt
+│   └── dataset.json, metrics.json, replay-config.yml       # 수집 후
+├── export/room.ply
+├── profiling/{gpu,system}.csv
+├── stage-timing.json                                     # 수집 후
+└── logs/
+    ├── worker.jsonl, ffmpeg.log
+    ├── colmap_feature_extraction.log, colmap_matching*.log, colmap_mapping.log
+    └── training_help.log, training.log, export.log
+```
+
+학습은 5,000스텝 간격과 마지막 체크포인트를 보존합니다. Nerfstudio 1.1.5에서 20,000회의 마지막 스텝은 19,999입니다. 수집 시 최종 체크포인트의 스텝과 Gaussian 수, TensorBoard의 기본 `Train Metrics Dict/gaussian_count`, PLY 헤더의 점 수를 확인합니다. 학습 wall-clock에는 체크포인트 저장과 로깅이 포함됩니다. 저장 시간의 독립 실측값은 `null`로 기록하며 파일별 크기, export 시간, 수집 시간을 제공합니다.
+
+Manifest에는 서비스·재구성·증거 상태를 각각 기록합니다. 같은 파일시스템에서 원본과 PLY는 하드링크로 재사용하고, 지원되지 않으면 복사합니다. 실패·시간 초과 중 생성된 부분 파일과 로그도 회수할 수 있습니다. 작업 중 디스크가 가득 차면 필요한 재구성 쓰기 자체가 실패할 수 있습니다. 등록 공백의 시간은 첫 JPG에 상대적인 FFmpeg 출력 프레임 간격으로 계산합니다. GPU CSV는 약 1초 간격의 장치 전체 샘플이며, VRAM은 MiB, 전력은 W, 온도는 °C입니다. PyTorch 프로세스 peak와 Pod 과금은 샘플에 포함되지 않습니다.
+
+#### 수집과 검증
+
+작업 종료 후 같은 Nerfstudio·PyTorch·TensorBoard 환경에서 수집합니다. `EXPECTED_SHA256`에는 실행 전 승인된 원본에서 계산한 값을 지정합니다.
+
+```sh
+bangpick-worker experiment-collect "$ATTEMPT" --expected-input-sha256 "$EXPECTED_SHA256"
+bangpick-worker experiment-verify "$ATTEMPT"
+```
+
+수집은 원본·JPG 메타데이터, 파일 목록·크기·SHA-256, 실제 설정으로 재생성한 train/val 목록과 카메라 내·외부 파라미터를 저장합니다. 재생성한 변환은 학습 시점에 저장한 변환과 대조합니다. `dataset.json`의 카메라와 PLY는 같은 Nerfstudio 정규화 월드를 사용하며 카메라는 OpenGL 축을 사용합니다. 두 명령의 종료 코드 2는 증거 불완전입니다. 검증 명령의 종료 코드 1은 내용 불일치 또는 읽기 실패입니다. 강제 중단으로 Manifest가 닫히지 않았다면 프로세스 종료를 확인한 뒤 `experiment-collect --stopped "$ATTEMPT"`를 사용합니다.
+
+회수한 Attempt 루트에서 `training/replay-config.yml`은 상대 경로로 데이터와 체크포인트를 읽습니다. 동일한 런타임에서 `ns-render dataset --load-config training/replay-config.yml --split test --rendered-output-names rgb gt-rgb --output-path /private/eval`로 평가 프레임을 렌더링할 수 있습니다. 렌더링 결과는 회수본 밖에 저장합니다. 수집·렌더링에는 신뢰하는 Worker가 생성한 설정과 체크포인트를 사용합니다. [RunPod 실행 전 확인과 회수](../infra/README.md#b00-실행-전-확인과-회수)
+
 ### 현재 확인한 실행 범위
 
 COLMAP 기본값은 [매칭 비교 실험](../docs/experiments/README.md)을 근거로 전수 매칭을 사용합니다. COLMAP 3.12.0은 Windows 대표 영상 1건에서 큐 실행을 통한 카메라 추정·20,000스텝 학습·PLY 생성과 모의 업로드·완료 보고를 통과했습니다. 기존 3.11.1 설치를 교체하거나 운영 버전을 확정한 것은 아닙니다. 실행 명령은 PATH에서 찾은 COLMAP을 사용하므로 배포 시 버전과 실행 파일 경로를 확인해야 합니다. 상세 결과와 충돌 원인 가설의 한계는 [실험 0010](../docs/experiments/0010-colmap-version-comparison.md)에 기록합니다.

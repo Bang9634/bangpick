@@ -86,3 +86,7 @@ Google 로그인과 OCI 전송은 각각 설정을 켜서 사용합니다. 환�
 대표 영상의 소요 시간·파일 크기·환경과 버전 비교 한계는 [실험 0010](experiments/0010-colmap-version-comparison.md)에 기록했습니다. 과거 날짜의 검증 기록은 당시 상태로 유지합니다. 실제 Linux GPU 서버의 종료·OCI 통합 검증과 사용자 승인 재처리는 후속 작업입니다.
 
 2026-12-08 Runpod 기능 브랜치 통합 검증. 프론트 lint·빌드가 통과했고, Chromium에서 모의 백엔드와 저장소로 작업 재조회, 저장 확인 재시도, URL 재발급 후 합성 PLY 렌더링, 로그인 복귀와 CSRF 요청을 확인했습니다. 백엔드 `verify`는 로컬 HTTPS를 사용한 Worker 성공·실패 테스트를 포함해 36개 통과했고 MySQL 전용 4개를 건너뛰었습니다. Worker 테스트는 65개 통과했고 선택 테스트 7개를 건너뛰었습니다. Runpod·OCI·브라우저를 실영상으로 연결하는 전체 검증이 남아 있습니다.
+
+2026-12-08 B00 관측 기능 검증. Worker 테스트 88개 중 Linux Python 3.11에서 81개 통과·7개 건너뜀, Windows에서 80개 통과·8개 건너뜀입니다. Linux에서 SIGTERM 이후 하위 명령 종료와 로그 보존을 확인했습니다. 로컬 CUDA 컨테이너에서 합성 영상 6장 추출, COLMAP CUDA 추출·매칭과 mapper 실패 증거 회수·해시 확인을 수행했습니다. 별도의 합성 Sparse 모델로 2스텝 학습과 PLY 생성, 최종 체크포인트·TensorBoard Gaussian 수 수집, 이동한 회수본의 GT·체크포인트 렌더링을 확인했습니다. 서비스 B00과 20,000회 학습의 체크포인트 보존 및 실제 디스크 사용량 검증은 RunPod 실행에 남아 있습니다. [B00 실행·수집 방법](../gpu-worker/README.md#b00-instrumented-baseline)
+
+2026-12-08 RunPod 서비스 B00 검증. 승인 원본을 브라우저에서 OCI에 등록한 뒤 RunPod Worker가 Splatfacto 20,000회 학습을 완료했습니다. 백엔드의 `RESULT_READY`, 소유자 브라우저 렌더링과 OCI 결과의 SHA-256 일치, 로컬 회수본 884개 파일의 해시 검증을 확인했습니다. [B00 실측 결과](experiments/0012-runpod-service-b00.md)
